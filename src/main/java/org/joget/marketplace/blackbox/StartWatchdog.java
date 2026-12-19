@@ -9,7 +9,8 @@ import org.joget.commons.util.LogUtil;
 /**
  * Logs a slow recording-start: the stack of the request thread when it is still running after {@link #STACK_AFTER_MS}
  * (one scheduled check per start, cancelled when the request ends; at most one stack per {@link #STACK_EVERY_MS}),
- * and one line with the time it took when it ends after {@link #SLOW_MS} or more.
+ * and one line with the time it took when it ends after {@link #SLOW_MS} or more. Frames are joined with " | ":
+ * Joget's log turns line breaks into "_".
  */
 final class StartWatchdog {
 
@@ -84,10 +85,10 @@ final class StartWatchdog {
         StringBuilder sb = new StringBuilder();
         int n = Math.min(stack.length, MAX_FRAMES);
         for (int i = 0; i < n; i++) {
-            sb.append("\n    at ").append(stack[i]);
+            sb.append(" | at ").append(stack[i]);
         }
         if (stack.length > n) {
-            sb.append("\n    ... ").append(stack.length - n).append(" more");
+            sb.append(" | ... ").append(stack.length - n).append(" more");
         }
         return sb.toString();
     }
