@@ -20,7 +20,6 @@ async function setup(context, extensionId) {
   const me = await api(joget, 'me');
   test.skip(!me.options?.arm, 'needs "Allow recordings that start before login" on and a user in Who can upload');
   const [worker] = context.serviceWorkers().filter((w) => w.url().includes(extensionId));
-  await worker.evaluate((u) => chrome.storage.local.set({}), UPLOAD_URL);
   return { joget, worker };
 }
 

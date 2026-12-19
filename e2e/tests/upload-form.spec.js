@@ -26,7 +26,6 @@ test('upload form offers masked sample data and the server builds it', async ({ 
   await page.goto(`chrome-extension://${extensionId}/recordings.html`);
   const id = 'e2e-' + Date.now();
   await page.evaluate(async ({ id, uploadUrl, report }) => {
-    await chrome.storage.local.set({});
     await idbAddRecording({ id, savedAt: new Date().toISOString(), video: null, report, uploaded: null });
   }, { id, uploadUrl: `${JOGET}/api/blackbox`, report: report(Date.now(), id) });
 
@@ -72,7 +71,6 @@ test('Capture apps data unticked sends sampleData=none', async ({ context, exten
   await page.goto(`chrome-extension://${extensionId}/recordings.html`);
   const id = 'e2e-' + Date.now();
   await page.evaluate(async ({ id, uploadUrl, report }) => {
-    await chrome.storage.local.set({});
     await idbAddRecording({ id, savedAt: new Date().toISOString(), video: null, report, uploaded: null });
   }, { id, uploadUrl: `${JOGET}/api/blackbox`, report: report(Date.now(), id) });
   await page.goto(`chrome-extension://${extensionId}/viewer.html?id=${id}`);

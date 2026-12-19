@@ -22,6 +22,8 @@ async function uploadWithCapture(context, extensionId, joget, prefix, key) {
   await keep(page, extensionId, id, report(Date.now(), id, {
     [key]: { status: 'on', id: captureId, appExport: { state: stop.appExport.state, sampleData: 'masked', apps: stop.appExport.saved?.length } },
   }));
+  // Recordings of 8.2.1 name only the server's origin: they upload to the Upload URL the extension had before detection
+  await page.evaluate((u) => chrome.storage.local.set({ uploadUrl: u }).then(() => Server.migrate()), `${JOGET}/api/blackbox`);
   return { page, id, captureId };
 }
 
@@ -34,7 +36,6 @@ test('the extension starts a server capture; the upload attaches its requests', 
   await loginJoget(joget);
   const page = await context.newPage();
   await page.goto(`chrome-extension://${extensionId}/recordings.html`);
-  await page.evaluate((uploadUrl) => chrome.storage.local.set({}), `${JOGET}/api/blackbox`);
   const worker = context.serviceWorkers()[0];
 
   const capture = await worker.evaluate(async (origin) => {

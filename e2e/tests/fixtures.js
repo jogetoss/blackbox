@@ -90,7 +90,9 @@ function report(now, title, recording = {}) {
       stoppedAt: new Date(now).toISOString(),
       durationMs: 8000,
       tab: { title, url: `${JOGET}/web/userview/iService/v/_/req` },
-      serverCapture: { status: 'off', server: new URL(JOGET).origin, endpoint: `${JOGET}/api/blackbox`, message: 'e2e' },
+      // The server the recording was made with (upload goes there only), unless the test gives its own capture
+      ...(recording.serverCapture || recording.systemLog ? {}
+        : { serverCapture: { status: 'off', server: new URL(JOGET).origin, endpoint: `${JOGET}/api/blackbox`, message: 'e2e' } }),
       ...recording,
     },
     summary: { console: 0, errors: 0, requests: 1, failedRequests: 0 },
@@ -103,7 +105,6 @@ function report(now, title, recording = {}) {
 async function keep(page, extensionId, id, rep) {
   await page.goto(`chrome-extension://${extensionId}/recordings.html`);
   await page.evaluate(async ({ id, uploadUrl, report }) => {
-    await chrome.storage.local.set({});
     await idbAddRecording({ id, savedAt: new Date().toISOString(), video: null, report, uploaded: null });
   }, { id, uploadUrl: `${JOGET}/api/blackbox`, report: rep });
 }
@@ -173,7 +174,6 @@ async function openIncognito(page, extensionId, profile, urls = []) {
     .toBe('ENABLED');
   await page.goto(`chrome-extension://${extensionId}/recordings.html`);
   await page.evaluate(async ({ uploadUrl, urls }) => {
-    await chrome.storage.local.set({});
     for (const url of urls) await chrome.windows.create({ incognito: true, url });
   }, { uploadUrl: `${JOGET}/api/blackbox`, urls: [`${JOGET}/web/login`, ...urls] });
 
