@@ -44,7 +44,10 @@ Popup → **Settings** (this browser only; server options are in the plugin's [S
      [Per-recording choices](../guide/settings.md#per-recording-choices-popup). The choices are remembered for later
      recordings. All start unticked; apps data is real unless **Mask data** is ticked (the popup warns).
 2. For a window or the screen, pick it in the recorder window. Chrome's "started debugging this browser" banner is
-   expected.
+   expected. Recording starts once BlackBox is attached to the tab and the server has answered; until then the
+   recorder says **Starting…** and the icon's button reads **Cancel** (nothing is saved). If it can't attach within
+   10 s, it says why and doesn't record. If the server hasn't answered after 10 s, pick **Record without server data**
+   or **Cancel**; the recording's details note the choice.
 3. Stop with the icon → **Stop & save**, the recorder window's button, or Chrome's **Stop sharing**. Closing the tab or
    cancelling the banner also stops and saves. If the extension can't keep the recording (e.g. disk full), it
    downloads it.
