@@ -17,6 +17,7 @@
     .start button small { display: block; font-weight: 400; font-size: 11px; color: var(--muted); }
     .start button:first-child small { color: inherit; opacity: .85; }
     #stop { background: var(--danger); }
+    #discard { background: transparent; color: var(--fg); border: 1px solid var(--line); margin-left: 6px; }
     #status { margin-top: 8px; color: var(--muted); min-height: 1em; }
     #serverNote, #incognitoNote { margin-top: 8px; color: var(--warn); overflow-wrap: anywhere; }
     #serverInfo, #addSite { margin-top: 8px; color: var(--muted); overflow-wrap: anywhere; }
@@ -73,6 +74,7 @@
     <div id="armNote" hidden></div>
   </div>
   <button id="stop" hidden>Stop &amp; save</button>
+  <button id="discard" hidden title="Stop and keep nothing: no recording, no upload">Discard</button>
   <div id="status"></div>
   <div id="serverInfo" hidden></div>
   <div id="addSite" hidden></div>
@@ -83,6 +85,7 @@
   <div id="error"></div>
   <script src="server.js"></script>
   <script src="quick.js"></script>
+  <script src="confirm.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

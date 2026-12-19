@@ -215,6 +215,7 @@ function render(rec) {
   $('start').hidden = !!rec;
   $('stop').hidden = !rec;
   $('stop').textContent = rec && !rec.startedAt ? 'Cancel' : 'Stop & save';
+  $('discard').hidden = !rec?.startedAt;
   serverDataNote(rec).then((note) => { $('serverNote').replaceChildren(...linkify(note)); $('serverNote').hidden = !note; }, () => {});
   clearInterval(timer);
   if (!rec) { $('status').textContent = ''; return; }
@@ -268,6 +269,21 @@ $('stop').onclick = async () => {
     $('stop').disabled = false;
   }
 };
+
+confirmClick($('discard'), async () => {
+  $('discard').disabled = true;
+  $('stop').disabled = true;
+  try {
+    await bg({ type: 'discard' });
+    render(null);
+    $('status').textContent = 'Discarded: nothing was kept.';
+  } catch (e) {
+    showError(e);
+  } finally {
+    $('discard').disabled = false;
+    $('stop').disabled = false;
+  }
+});
 
 $('viewer').onclick = (e) => {
   e.preventDefault();

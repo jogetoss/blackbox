@@ -274,10 +274,10 @@ function stopTagging() {
   return chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [CAPTURE_RULE] }).catch(() => {});
 }
 
-async function stopServerCapture(capture) {
+async function stopServerCapture(capture, params = {}) {
   await stopTagging();
   if (!capture?.id) return;
-  await postAction(capture.uploadUrl, 'recording-stop', capture.id, {}, secretHeaders(capture))
+  await postAction(capture.uploadUrl, 'recording-stop', capture.id, params, secretHeaders(capture))
     .catch(() => {});
 }
 
@@ -308,6 +308,24 @@ async function stop(reason) {
   return res;
 }
 
+// Ends the recording and keeps nothing: no recording, no app export. The server's capture data is never uploaded,
+// so its sweep deletes it (Delete server data not uploaded after).
+async function discard() {
+  const rec = await getState();
+  if (!rec) return false;
+  if (!rec.startedAt) {
+    await stop('user');
+    return true;
+  }
+  await setState(null);
+  await clearBadge();
+  await chrome.debugger.detach({ tabId: rec.tabId }).catch(() => {});
+  await stopTagging();
+  await toRecorder({ type: 'discard' }).catch(() => {});
+  await stopServerCapture(rec.serverCapture, { apps: 'false' });
+  return true;
+}
+
 chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })
   .catch((e) => console.warn('Could not keep the settings from content scripts:', e));
 
@@ -329,6 +347,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     'server-skip': () => serverSkip(msg.waitedMs || 0),
     'recording-started': () => recordingStarted(msg.startedAt),
     'stop': () => stop(msg.reason || 'user'),
+    'discard': () => discard(),
     'arm': () => (Number.isInteger(msg.tabId) ? arm(msg.tabId) : Promise.reject(new Error('No tab.'))),
     'disarm': () => disarm(),
     'get-armed': () => getArmed().then((a) => (a ? { uploadUrl: a.uploadUrl, expiresAt: a.expiresAt } : null)),

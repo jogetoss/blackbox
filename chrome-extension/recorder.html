@@ -17,6 +17,7 @@
     #slow { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 8px; }
     #slowText { color: var(--fg); margin: 0 0 10px; }
     #skipServer { background: var(--accent); margin-right: 8px; }
+    .discard { background: var(--soft); color: var(--fg); border: 1px solid var(--line); }
     #cancelStart { background: var(--soft); color: var(--fg); border: 1px solid var(--line); }
     [hidden] { display: none !important; }
   </style>
@@ -34,12 +35,14 @@
   </div>
   <div id="limit" hidden></div>
   <button id="stop" hidden>Stop &amp; save</button>
+  <button id="discard" class="discard" hidden title="Stop and keep nothing: no recording, no upload">Discard</button>
   <div id="error"></div>
   <script src="idb.js"></script>
   <script src="report.js"></script>
   <script src="quick.js"></script>
   <script src="mask.js"></script>
   <script src="server.js"></script>
+  <script src="confirm.js"></script>
   <script src="recorder.js"></script>
 </body>
 </html>

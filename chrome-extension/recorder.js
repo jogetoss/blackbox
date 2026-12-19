@@ -54,10 +54,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     || !(sender.url || '').startsWith(chrome.runtime.getURL(''))) return;
   if (msg.type === 'cdp') { if (meta) onCdp(msg); return; }
   if (msg.type === 'cancelled') { cancelled = msg.reason || 'cancelled'; cancelWait?.(); return; }
+  if (msg.type === 'discard') {
+    discardRecording().then(() => sendResponse({}), (e) => sendResponse({ error: e.message || String(e) }));
+    return true;
+  }
   if (msg.type === 'stop') {
     stopAndSave(msg.reason).then(sendResponse, (e) => sendResponse({ error: e.message || String(e) }));
     return true;
   }
+});
+
+confirmClick($('discard'), () => {
+  $('stop').disabled = true;
+  $('discard').disabled = true;
+  chrome.runtime.sendMessage({ target: 'background', type: 'discard' });
 });
 
 $('stop').onclick = () => {
@@ -180,6 +190,7 @@ async function pickAndStart() {
   limitAt = startedAt + (meta.serverCapture?.maxRecordingMs > 0 ? meta.serverCapture.maxRecordingMs : DEFAULT_LIMIT);
 
   $('stop').hidden = false;
+  $('discard').hidden = false;
   const tick = () => {
     const now = Date.now();
     $('status').textContent = `Recording… ${clock(now - startedAt)}${limitAt ? ` (${clock(Math.max(0, limitAt - now))} left)` : ''} (logs from: ${res.title || res.url}; sound: ${soundLabel(meta.audio)})${serverNote ? ' ' + serverNote : ''}`;
@@ -376,6 +387,31 @@ async function stopAndSave(reason) {
   $('status').textContent = 'Saved.';
   setTimeout(() => window.close(), 500);
   return { id, stopSent };
+}
+
+async function discardRecording() {
+  if (!meta || stopping) return;
+  stopping = 'discarded';
+  await startDone;
+  clearInterval(timer);
+  clearInterval(saveTimer);
+  clearInterval(pingTimer);
+  $('limit').hidden = true;
+  document.title = TITLE;
+  await saving;
+  if (recorder && recorder.state !== 'inactive') {
+    recorder.ondataavailable = null;
+    await new Promise((resolve) => { recorder.onstop = resolve; recorder.stop(); });
+  }
+  stopInputs();
+  const id = recId;
+  meta = null;
+  chunks.length = 0;
+  if (id) await idbPartialClear(id).catch(() => {});
+  $('stop').hidden = true;
+  $('discard').hidden = true;
+  $('status').textContent = 'Discarded: nothing was kept.';
+  setTimeout(() => window.close(), 800);
 }
 
 const STOP_WAIT_MS = 150000;

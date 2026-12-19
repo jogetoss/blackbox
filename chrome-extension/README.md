@@ -61,6 +61,9 @@ Popup → **Settings** (this browser only; server options are in the plugin's [S
 3. Stop with the icon → **Stop & save**, the recorder window's button, or Chrome's **Stop sharing**. Closing the tab or
    cancelling the banner also stops and saves. If the extension can't keep the recording (e.g. disk full), it
    downloads it.
+4. To throw a recording away instead, click **Discard** (in the popup next to **Stop & save**, or in the recorder
+   window), then click it again to confirm. Nothing is kept: no recording, no upload, no app export. The server's
+   capture is stopped; it was never uploaded, so the server deletes it after **Delete server data not uploaded after**.
 
 - **Server data:** when the tab's site has a BlackBox server, that server keeps the tab's server data (log lines and
   System Info; traces, server load and Glowroot data by the plugin's settings; every other server log line when you
