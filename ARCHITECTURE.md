@@ -195,7 +195,11 @@ Info and the app export at stop (their own sections).
    a capture: the tab's log lines and requests and the System Info snapshot; traces (`allowCaptureTraces`), server load
    (`allowCaptureGauges`) and Glowroot data (`allowCaptureGlowrootData`) by their own
    settings (admins too), on by default (unset = on; other users' traces: off); other threads' lines when the recorder asks (see "All server"). The quick settings can turn off `traces`,
-   `gauges` and `glowrootData`. It answers 409 when the id belongs to another user's capture (the same user may start it again). The
+   `gauges` and `glowrootData`. It answers 409 when the id belongs to another user's capture (the same user may start it again).
+   The answer has `startMs`, the plugin's own time for the start. `handle()` wraps every `recording-start` in a
+   `StartWatchdog` (setting **Log slow recording starts**, on): one check on the `ServerCapture` timer at 5 s,
+   cancelled when the request ends, logs the request thread's stack (at most once a minute); a start that took 5 s or
+   more logs its time. The
    extension then adds `X-BlackBox-Id: <id>` to the recorded tab's requests to the Upload URL's server
    (`declarativeNetRequest` session rule). Requests made by a service worker carry no tab id, and Joget's PWA service
    worker re-fetches almost every userview request, so those are tagged too; while recording, other tabs on the same
@@ -726,6 +730,7 @@ in its rows (activity ids resolved with `getActivityById`), kept when the proces
 | `GlowrootClient` | Glowroot's JSON backend and trace export; finds the local agent's port |
 | `GlowrootData`, `GlowrootPackager`, `GlowrootTag` | Glowroot data packages; tagging recorded requests |
 | `ServerInfo` | System Info snapshot at recording-start (host, cluster, plugins, Java, Joget, DB, pool, license) |
+| `StartWatchdog` | Logs a slow `recording-start`: its stack at 5 s (at most once a minute) and its time when it took 5 s or more |
 | `Secrets` | Masks secrets in the System Info snapshot: the `secretNames` setting (default: Upgrade Advisor's secret names) and value shapes (from Upgrade Advisor) |
 | `AppExport` | Finds the apps in the recorded URLs, exports them (at stop, else at upload), lists them in `app/apps.json` |
 | `AppAdmins` | An app's own admins from `app_src/<app>/app.properties`, as App Composer reads them; `isCreator` for Joget 9.x app creators |
@@ -793,9 +798,29 @@ shows the note in the popup and on the Recordings page.
 
 **Messages** (`chrome.runtime.sendMessage` with a `target`):
 
-- to `background`: `get-state`, `arm`, `disarm`, `get-armed` (popup), `start {tabId, mode, streamId}` (popup), `source-picked {startedAt}` (recorder; the
-  answer has the tab and `serverCapture`), `stop {reason}` (popup, or the recorder: `user`, `sharing-stopped`).
-- to `recorder`: `cdp {method, params, t, body}` (debugger events), `stop {reason}`; it answers `{id, stopSent}`.
+- to `background`: `get-state`, `arm`, `disarm`, `get-armed` (popup), `start {tabId, mode, streamId}` (popup); from the
+  recorder during startup `attach` (answers `debuggerAttachMs`), `server-start` (answers `serverCapture`,
+  `serverStartMs`, `serverHandledMs`), `server-skip {waitedMs}`, `recording-started {startedAt}` (answers the tab);
+  `stop {reason}` (popup, or the recorder: `user`, `sharing-stopped`).
+- to `recorder`: `cdp {method, params, t, body}` (debugger events), `cancelled {reason}` (a stop during startup that
+  the user didn't ask for), `stop {reason}`; it answers `{id, stopSent}`.
+
+**Startup:** the recorder starts `MediaRecorder` only after both steps below. Until then nothing is recorded and the
+popup's button reads **Cancel**.
+
+1. `attach`: the debugger attaches and enables Network, Runtime, Log and Page. No answer in 10 s, or an error: the
+   recorder shows "Could not attach to the tab: …" and nothing is recorded.
+2. `server-start`: `recording-start` on the server. No answer in 10 s: the recorder offers **Record without server
+   data** (`server-skip`: the server capture is off with "Skipped: …", `skipped: true`) or **Cancel**. An answer that
+   comes first wins. An answer that comes after a skip or a cancel is stopped on the server (`recording-stop`).
+3. `recording-started`: the state gets `startedAt`, the REC badge shows, and the debugger events kept since the attach
+   (up to 5000) go to the recorder at `t = 0`.
+
+`session.json` keeps the times under `recording.startup`: `debuggerAttachMs`, `serverStartMs` (round trip),
+`serverHandledMs` (the plugin's own time, `startMs` in its answer) and `serverSkippedAfterMs`. A stop during startup
+(popup Cancel, tab closed, debugger detached, sharing stopped, recorder closed) detaches the debugger, stops the server
+capture and saves nothing; only the popup's Cancel closes the recorder, other reasons leave it open with the reason.
+On the server, a `recording-start` that takes 5 s or more is logged (see **Log slow recording starts**).
 
 **Stop:**
 
@@ -804,9 +829,11 @@ shows the note in the popup and on the Recordings page.
 2. The recorder builds `session.json`, POSTs `recording-stop` with the app export's input and polls `app-export`
    (see "App export"), then saves the recording in IndexedDB. If it can't, it downloads `recording.webm` and
    `session.json` to `Downloads/blackbox/<id>/`.
-3. If the recorder didn't send the stop (`stopSent` false: no answer, or not HTTP 2xx such as 401, 413 or 5xx; or
+3. A stop that arrives while the recorder waits for the `recording-started` answer waits for it, so the recording is
+   saved under its own id.
+4. If the recorder didn't send the stop (`stopSent` false: no answer, or not HTTP 2xx such as 401, 413 or 5xx; or
    the recorder is gone), `background.js` sends a plain `recording-stop`. A time-out still counts as sent.
-4. The recorder opens `viewer.html?id=<id>&upload=server` (without `upload` when **Open recordings on the server
+5. The recorder opens `viewer.html?id=<id>&upload=server` (without `upload` when **Open recordings on the server
    when you are logged in** is off). `replay.js` then uploads it when the user is logged in to the server and opens the server's copy;
    otherwise it replays it in the extension.
 

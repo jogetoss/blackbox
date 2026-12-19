@@ -87,7 +87,23 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
         return stores.get();
     }
 
+    static final String SLOW_START_SETTING = "logSlowStarts";
+    static final String START_AT = "blackbox.startAt";
+
     public void handle(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        if (!"recording-start".equals(request.getParameter("action")) || !"POST".equalsIgnoreCase(request.getMethod())) {
+            handleAction(request, response);
+            return;
+        }
+        request.setAttribute(START_AT, System.currentTimeMillis());
+        String id = request.getParameter("id");
+        String what = "BlackBox recording-start (capture " + (ServerCaptureStore.isValidId(id) ? id : "?") + ")";
+        try (StartWatchdog.Watch w = StartWatchdog.begin(what, flag(SLOW_START_SETTING, true))) {
+            handleAction(request, response);
+        }
+    }
+
+    private void handleAction(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
         String action = request.getParameter("action");
         boolean post = "POST".equalsIgnoreCase(request.getMethod());
         response.setHeader("Cache-Control", "no-store");
@@ -801,6 +817,10 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
         JSONObject body = new JSONObject().put(RecordingStore.CAPTURE, started).put(RecordingStore.LEGACY_CAPTURE, started);
         if (secret != null) {
             body.put("captureSecret", secret);
+        }
+        Object startAt = request.getAttribute(START_AT);
+        if (startAt instanceof Long) {
+            body.put("startMs", System.currentTimeMillis() - (Long) startAt);
         }
         json(response, body);
     }
