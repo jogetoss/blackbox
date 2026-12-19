@@ -78,11 +78,15 @@ function showAddSite(origin, endpoint) {
 }
 
 // The click is the user gesture chrome.permissions.request needs; a failed check takes the access back
+// Chrome's permission dialog usually closes the popup, so the background finishes the job (siteAdded in
+// background.js) from addingSite: it looks for the server and takes the access back when none answers
 async function addSite(origin) {
   $('error').textContent = '';
+  const asked = chrome.permissions.request({ origins: [origin + '/*'] });
+  chrome.storage.session.set({ addingSite: { origin, tabUrl: activeTab?.url || '', at: Date.now() } }).catch(() => {});
   let granted;
   try {
-    granted = await chrome.permissions.request({ origins: [origin + '/*'] });
+    granted = await asked;
   } catch (e) {
     return showError(e);
   }

@@ -29,7 +29,11 @@
     .site .head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
     .site h3 { font-size: 14px; margin: 0; flex: 1; overflow-wrap: anywhere; }
     .site .found { color: var(--muted); font-weight: 400; }
-    .site .head button.remove { margin-top: 0; padding: 4px 12px; }
+    .site .head button { margin-top: 0; padding: 4px 12px; }
+    .site .more summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+    .site .more[open] summary { margin-bottom: 4px; }
+    .site [data-status]:empty { display: none; }
+    .site [data-status] { margin-bottom: 8px; }
     .site label { font-weight: 600; margin-top: 8px; }
     .site .actions { display: flex; gap: 8px; flex-wrap: wrap; }
     .site .actions button { margin-top: 10px; }

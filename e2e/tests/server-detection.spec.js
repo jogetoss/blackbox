@@ -240,6 +240,32 @@ test.describe('with a stub backend', () => {
     await expect(popup.locator('#serverInfo')).toHaveText('Server: ' + new URL(stub.origin).host);
   });
 
+  test('after Allow the background finds the server (the dialog closes the popup)', async ({ context, extensionId }) => {
+    const [worker] = context.serviceWorkers().filter((w) => w.url().includes(extensionId));
+    const r = await worker.evaluate(async ({ origin, tabUrl }) => {
+      await chrome.storage.local.set({ found: {} });
+      await chrome.storage.session.set({ addingSite: { origin, tabUrl, at: Date.now() } });
+      await siteAdded(origin);
+      const { found } = await chrome.storage.local.get('found');
+      return { found: Object.values(found).map((f) => f.endpoint), left: (await chrome.storage.session.get('addingSite')).addingSite };
+    }, { origin: stub.origin, tabUrl: stub.origin + '/page' });
+    expect(r.found).toEqual([stub.origin + '/custom/recordings']);
+    expect(r.left, 'used up').toBeUndefined();
+  });
+
+  test('the toolbar icon rule for Joget-looking pages is set', async ({ context, extensionId }) => {
+    const [worker] = context.serviceWorkers().filter((w) => w.url().includes(extensionId));
+    const rules = await worker.evaluate(async () => {
+      highlightJogetPages();
+      await new Promise((r) => setTimeout(r, 500));
+      return new Promise((ok) => chrome.declarativeContent.onPageChanged.getRules(undefined, ok));
+    });
+    expect(rules).toHaveLength(1);
+    const re = new RegExp(rules[0].conditions[0].pageUrl.urlMatches);
+    for (const u of ['http://j8214.local:4128/jw/web/login', 'https://acme.com/web/console/home', 'https://a.com/jw/plugin/x.js']) expect(re.test(u), u).toBe(true);
+    for (const u of ['https://mail.google.com/mail/u/0/', 'https://acme.com/webinar/x', 'https://a.com/x/y/web/z']) expect(re.test(u), u).toBe(false);
+  });
+
   test('popup: the in-tab check finds nothing, so no offer', async ({ context, extensionId }) => {
     await stub.close();
     stub = await Stub.start({ wellKnown: false });

@@ -24,14 +24,14 @@ Internals and the upload API: [ARCHITECTURE.md](../ARCHITECTURE.md). Server side
 
 Popup → **Settings** (this browser only; server options are in the plugin's [Settings](../guide/settings.md)):
 
-- **Servers**: the sites BlackBox can reach. There is no server address to set: open the popup on a page of the
-  server; it checks the site and shows **<host> runs BlackBox. Allow**. Click **Allow** once per server: Chrome asks
+- **Servers**: the sites BlackBox can reach. There is no server address to set: on Joget pages the toolbar icon turns
+  green with a red dot; open the popup there, it checks the site and shows **<host> runs BlackBox** with **Allow**. Click **Allow** once per server: Chrome asks
   for access to that site. (When the popup can't check the tab, it shows **Check and add** or **Use this site's
   BlackBox server…**, which ask first and look after; with no server the access is taken back.)
   You can also paste the address of any page of the server under **Add a site**. Per site:
-  - **Path override** (optional): for a server whose endpoint is not at `<context>/api/blackbox` and that has no
+  - **Optional settings** (folded): **Path override**: for a server whose endpoint is not at `<context>/api/blackbox` and that has no
     `/.well-known/blackbox` (e.g. `/api/recordings`). A path on that site only.
-  - **Recording page URL** (optional): opened by **Open uploaded**; `{id}` becomes the recording id. Empty: the server's link.
+  - **Recording page URL**: opened by **Open uploaded**; `{id}` becomes the recording id. Empty: the server's link.
   - **Check** shows the endpoint found and your login there; **Remove** takes the access back and forgets the site.
 
   An Upload URL from an older version becomes that site's entry on update (a path override only when it was not at

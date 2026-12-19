@@ -68,9 +68,11 @@ function siteBox(origin, site, found) {
   title.title = origin;
   const hits = new Map();
   for (const [k, f] of Object.entries(found)) if (k.startsWith(origin + '|') && f.endpoint) hits.set(f.endpoint, f.source);
-  const paths = el('span', 'found', hits.size ? [...hits.keys()].map((e) => new URL(e).pathname).join(', ') : 'no server found yet');
-  paths.title = [...hits].map(([e, s]) => `${e} (${source(s)})`).join('\n');
-  title.append(' ', paths);
+  if (hits.size) {
+    const paths = el('span', 'found', [...hits.keys()].map((e) => new URL(e).pathname).join(', '));
+    paths.title = [...hits].map(([e, s]) => `${e} (${source(s)})`).join('\n');
+    title.append(' ', paths);
+  }
   head.append(title);
   box.append(head);
   const plain = Server.plainHttpNote(origin);
@@ -80,9 +82,13 @@ function siteBox(origin, site, found) {
   const pageId = 'pg-' + origin;
   const ov = input(overrideId, site.override || '', '/api/recordings');
   const pg = input(pageId, site.pageUrl || '', origin + '/view?id={id}');
-  box.append(label(overrideId, 'Path override ', '(optional)'), ov,
+  const more = document.createElement('details');
+  more.className = 'more';
+  more.open = !!(site.override || site.pageUrl);
+  more.append(el('summary', '', 'Optional settings'));
+  more.append(label(overrideId, 'Path override'), ov,
     el('p', 'hint', 'For a server whose BlackBox endpoint is not at <context>/api/blackbox and has no /.well-known/blackbox. A path on this site only.'),
-    label(pageId, 'Recording page URL ', '(optional)'), pg,
+    label(pageId, 'Recording page URL'), pg,
     el('p', 'hint', 'Opened by Open uploaded; {id} is replaced with the recording\'s id. Empty: the link the server sends.'));
 
   const status = el('div', '');
@@ -128,12 +134,13 @@ function siteBox(origin, site, found) {
     await render();
   }), true);
   status.dataset.status = '';
-  remove.classList.add('remove');
   remove.title = `Takes back BlackBox's access to ${origin} and forgets its settings`;
-  head.append(remove);
+  check.title = 'Looks for the server again and shows your login there';
+  head.append(check, remove);
   const actions = el('div', 'actions');
-  actions.append(save, check);
-  box.append(actions, status);
+  actions.append(save);
+  more.append(actions);
+  box.append(status, more);
   return box;
 }
 

@@ -62,7 +62,14 @@ same-origin requests of the page, without cookies. Chrome allows that only with 
 the toolbar icon gives (activeTab); otherwise it throws before anything is sent. Found: the popup shows
 **<host> runs BlackBox. Allow**. Nothing found: the "no server" note. The tab could not be checked (no activeTab): it
 offers **Check and add** (a Joget-looking address) or **Use this site's BlackBox server…**. Allow and Check and add ask
-Chrome for the site in the click, run the discovery, and take the access back when no server answers. Settings can add a site from a pasted page address. Results are kept in
+Chrome for the site in the click. Chrome's permission dialog usually closes the popup, so the popup first notes the
+site in `chrome.storage.session` `addingSite`, and the background (`siteAdded`, on `permissions.onAdded`) runs the
+discovery from the site's open tabs and takes the access back when no server answers. A site added in Settings is
+discovered the same way and keeps its access.
+
+**Toolbar hint:** a `declarativeContent` rule (`highlightJogetPages`, set on install and update) turns the toolbar icon
+green with BlackBox's red dot on pages whose address has `<context>/web/` or `/plugin/`. It needs no host access and
+gives the extension no signal; it only invites a click on the icon, which the in-tab check needs. Settings can add a site from a pasted page address. Results are kept in
 `found` per origin and context (10 minutes when found, 1 minute when not); a 404 or network error on
 `recording-start` drops the entry.
 

@@ -465,6 +465,57 @@ chrome.permissions.onRemoved.addListener(async ({ origins = [] }) => {
   }
   syncServerPages();
 });
-chrome.permissions.onAdded.addListener(syncServerPages);
+// A site was granted: look for its server from its open tabs (or its root). For a grant from the popup (addingSite),
+// whose dialog closed the popup, the tab it was opened on is tried first and no server takes the access back.
+async function siteAdded(origin) {
+  if (Server.webOrigin(origin) !== origin) return;
+  const { addingSite } = await chrome.storage.session.get('addingSite');
+  const fromPopup = addingSite?.origin === origin && Date.now() - addingSite.at < 5 * 60 * 1000 ? addingSite : null;
+  if (fromPopup) await chrome.storage.session.remove('addingSite');
+  const tabs = await chrome.tabs.query({ url: origin + '/*' });
+  const urls = [...new Set([fromPopup?.tabUrl, ...tabs.map((t) => t.url)].filter((u) => u && Server.webOrigin(u) === origin))];
+  if (!urls.length) urls.push(origin + '/');
+  let found = false;
+  for (const u of urls.slice(0, 5)) if ((await Server.discover(u, { fresh: true })).status === 'found') found = true;
+  if (!found && fromPopup) await chrome.permissions.remove({ origins: [origin + '/*'] }).catch(() => {});
+}
+
+chrome.permissions.onAdded.addListener(async ({ origins = [] }) => {
+  for (const o of origins) await siteAdded(o.replace(/\/\*$/, '')).catch((e) => console.warn('Could not look for a BlackBox server:', e));
+  syncServerPages();
+});
 chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && (c.found || c.legacyUploadUrl)) syncServerPages(); });
+// The toolbar icon turns green with BlackBox's red dot on pages whose address looks like Joget (<context>/web/ or
+// /plugin/): a hint to open the popup. declarativeContent needs no host access and tells the extension nothing.
+function jogetIcon(size) {
+  const c = new OffscreenCanvas(size, size);
+  const g = c.getContext('2d');
+  const r = size * 0.22;
+  g.fillStyle = '#2fbf8f';
+  g.beginPath();
+  g.roundRect(0, 0, size, size, r);
+  g.fill();
+  g.fillStyle = 'rgba(255, 255, 255, .35)';
+  g.beginPath();
+  g.arc(size / 2, size / 2, size * 0.34, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#e8372b';
+  g.beginPath();
+  g.arc(size / 2, size / 2, size * 0.22, 0, Math.PI * 2);
+  g.fill();
+  return g.getImageData(0, 0, size, size);
+}
+
+function highlightJogetPages() {
+  const dc = chrome.declarativeContent;
+  dc.onPageChanged.removeRules(['joget-pages'], () => {
+    dc.onPageChanged.addRules([{
+      id: 'joget-pages',
+      conditions: [new dc.PageStateMatcher({ pageUrl: { schemes: ['http', 'https'], urlMatches: '^https?://[^/]+(/[^/?#]+)?/(web|plugin)/' } })],
+      actions: [new dc.SetIcon({ imageData: { 16: jogetIcon(16), 32: jogetIcon(32) } })],
+    }], () => void chrome.runtime.lastError);
+  });
+}
+chrome.runtime.onInstalled.addListener(highlightJogetPages);
+
 Server.migrate().catch((e) => console.warn('Could not move the old Upload URL setting:', e)).then(syncServerPages);
