@@ -182,32 +182,70 @@ test.describe('with a stub backend', () => {
     expect(result).toEqual([false, true, true]);
   });
 
-  // Without host access the popup sees the tab's URL only through activeTab (the toolbar click), which automation
-  // cannot make: the popup is given that tab as activeTab would show it
-  const popupFor = async (context, extensionId, url) => {
+  // The popup acts on the tab the toolbar was clicked on. Automation can't click it, so the popup is given a real tab
+  // (opened in the test) as its active tab. Access to 127.0.0.1 in the test manifest stands in for activeTab: the
+  // popup is told it has no host access there, and executeScript still runs, as activeTab allows.
+  // Without access Chrome hides a tab's URL, so the tab is opened by the extension to know its id
+  const openTab = async (context, extensionId, url) => {
+    const [worker] = context.serviceWorkers().filter((w) => w.url().includes(extensionId));
+    const tabId = await worker.evaluate((url) => chrome.tabs.create({ url, active: false }).then((t) => t.id), url);
+    await expect.poll(() => worker.evaluate((id) => chrome.tabs.get(id).then((t) => t.status), tabId)).toBe('complete');
+    return tabId;
+  };
+
+  const popupFor = async (context, extensionId, url, { activeTab = false } = {}) => {
+    const tabId = await openTab(context, extensionId, url);
     const popup = await context.newPage();
-    await popup.addInitScript((url) => {
+    await popup.addInitScript(({ url, tabId, activeTab }) => {
       const query = chrome.tabs.query.bind(chrome.tabs);
-      chrome.tabs.query = async (q) => (q.active ? [{ id: 1, url }] : query(q));
-    }, url);
+      chrome.tabs.query = async (q) => (q.active ? [{ id: tabId, url }] : query(q));
+      if (activeTab) chrome.permissions.contains = async () => false;
+    }, { url, tabId, activeTab });
     await popup.goto(`chrome-extension://${extensionId}/popup.html`);
     return popup;
   };
 
-  test('popup: a site without access gets an offer, nothing is sent before the click', async ({ context, extensionId }) => {
-    let popup = await popupFor(context, extensionId, stub.other + '/page');
-    await expect(popup.locator('#addSite')).toBeVisible();
-    await expect(popup.locator('#addSiteLink')).toHaveText("Use this site's BlackBox server…");
+  test('in-tab check: refused without access to the tab, nothing sent; with it, same-origin and without cookies', async ({ context, extensionId }) => {
+    const p = await page(context, extensionId);
+    const peekAt = async (url) => {
+      const tabId = await openTab(context, extensionId, url);
+      const before = stub.requests.length;
+      const r = await p.evaluate(({ tabId, url }) => Server.peek(tabId, url), { tabId, url });
+      return { r, sent: stub.requests.slice(before).filter((q) => q.path !== new URL(url).pathname) };
+    };
+    const none = await peekAt(stub.other + '/jw/web/userview/x');
+    expect(none.r).toEqual({ status: 'no-access' });
+    expect(none.sent).toHaveLength(0);
+
+    const yes = await peekAt(stub.origin + '/page');
+    expect(yes.r).toEqual({ status: 'present', origin: stub.origin, endpoint: stub.origin + '/custom/recordings' });
+    expect(yes.sent.map((q) => [q.method, q.path, q.action])).toEqual([['GET', '/.well-known/blackbox', null], ['POST', '/custom/recordings', 'hello']]);
+    expect(yes.sent.every((q) => q.cookie === null && (q.origin === null || q.origin === stub.origin)), 'from the page, no cookies').toBe(true);
+  });
+
+  test('popup: offers Allow where the in-tab check finds a server; falls back without access to the tab', async ({ context, extensionId }) => {
+    let popup = await popupFor(context, extensionId, stub.origin + '/page', { activeTab: true });
+    await expect(popup.locator('#addSite')).toContainText(`${new URL(stub.origin).host} runs BlackBox.`);
+    await expect(popup.locator('#addSiteLink')).toHaveText('Allow');
     await popup.close();
 
+    const sent = stub.requests.length;
     popup = await popupFor(context, extensionId, stub.other + '/jw/web/userview/x');
     await expect(popup.locator('#addSite')).toContainText(`${stub.other}/jw may run BlackBox.`);
     await expect(popup.locator('#addSiteLink')).toHaveText('Check and add');
-    expect(stub.requests, 'nothing sent without access').toHaveLength(0);
+    expect(stub.requests.slice(sent).filter((q) => q.action || q.path.includes('well-known')), 'nothing sent without access').toHaveLength(0);
     await popup.close();
 
     popup = await popupFor(context, extensionId, stub.origin + '/page');
     await expect(popup.locator('#serverInfo')).toHaveText('Server: ' + new URL(stub.origin).host);
+  });
+
+  test('popup: the in-tab check finds nothing, so no offer', async ({ context, extensionId }) => {
+    await stub.close();
+    stub = await Stub.start({ wellKnown: false });
+    const popup = await popupFor(context, extensionId, stub.origin + '/page', { activeTab: true });
+    await expect(popup.locator('#serverNote')).toContainText(`No BlackBox server found on ${stub.origin}`);
+    await expect(popup.locator('#addSite')).toBeHidden();
   });
 
   test('the old Upload URL becomes a site setting only when needed', async ({ context, extensionId }) => {

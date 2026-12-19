@@ -55,9 +55,14 @@ backslash), and must answer `POST ?action=hello` with `{"service":"blackbox","ap
 need a JSON content type. `hello` also answers `extensionAllowed` (the extension's Origin against **Allowed Chrome
 extension IDs**); when false, the popup says the server does not accept this extension and nothing is captured.
 
-Nothing is sent to a site BlackBox has no access to. On such a tab the popup offers **Check and add** (a Joget-looking
-address) or **Use this site's BlackBox server…**: the click asks Chrome for the site, then runs the discovery, and
-takes the access back when no server answers. Settings can add a site from a pasted page address. Results are kept in
+The extension itself sends nothing to a site it has no access to: without access Chrome still sends an extension's
+request (only the reply is unreadable), so the extension never tries. On such a tab the popup checks from inside the
+tab instead (`Server.peek`): `chrome.scripting.executeScript` runs `Server.pageProbe`, the same discovery as
+same-origin requests of the page, without cookies. Chrome allows that only with access to the tab, which the click on
+the toolbar icon gives (activeTab); otherwise it throws before anything is sent. Found: the popup shows
+**<host> runs BlackBox. Allow**. Nothing found: the "no server" note. The tab could not be checked (no activeTab): it
+offers **Check and add** (a Joget-looking address) or **Use this site's BlackBox server…**. Allow and Check and add ask
+Chrome for the site in the click, run the discovery, and take the access back when no server answers. Settings can add a site from a pasted page address. Results are kept in
 `found` per origin and context (10 minutes when found, 1 minute when not); a 404 or network error on
 `recording-start` drops the entry.
 

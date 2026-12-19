@@ -170,8 +170,10 @@ BB_JOGET=https://localhost:4219/jw BB_CONTAINER=j912 BB_DB=jw9 npx playwright te
   answer, and sends no cookies; discovery order (path override, `/.well-known/blackbox`, the Joget rule); a
   well-known answer pointing at another site is ignored; nothing is sent to a site without access (`localhost`); each
   recording uploads only to its own server, and **No server** and imported ones not at all; server capture follows
-  the tab; masking follows the recording server's offer; the popup's offer to add a site (given the tab's URL as
-  activeTab would, since automation can't click the toolbar icon); and the move of an old Upload URL. Needs `BB_JOGET`
+  the tab; masking follows the recording server's offer; the in-tab check (`Server.peek`): refused with nothing sent
+  without access to the tab, same-origin and cookieless with it; the popup's **Allow**, "no server" note and fallback
+  offer. Automation can't click the toolbar icon (activeTab), so the popup gets a real tab as its active tab, and the
+  manifest's access to 127.0.0.1 stands in for activeTab while the popup is told it has no host access; and the move of an old Upload URL. Needs `BB_JOGET`
   for the Joget part only; uploads nothing to Joget.
 - `tests/glowroot-standalone.spec.js`: a recording (quick settings: Glowroot trace files and data on) whose tab makes
   one slow request (a datalist read while the test holds a table lock for 4 s) and one failed one (a form load whose

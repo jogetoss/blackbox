@@ -114,18 +114,18 @@ const Server = {
   },
 
   // POST: Chrome sends the extension's Origin on POSTs only, and the server needs it for extensionAllowed
-  async hello(endpoint) {
+  async hello(endpoint, probe = Server.probe) {
     try {
-      const body = await Server.probe(endpoint + '?action=hello', 'POST');
+      const body = await probe(endpoint + '?action=hello', 'POST');
       return body ? { ok: true, extensionAllowed: body.extensionAllowed !== false } : { ok: false };
     } catch (e) {
       return { ok: false };
     }
   },
 
-  async wellKnown(origin) {
+  async wellKnown(origin, probe = Server.probe) {
     try {
-      const body = await Server.probe(origin + '/.well-known/blackbox', 'GET');
+      const body = await probe(origin + '/.well-known/blackbox', 'GET');
       return body ? Server.endpointFrom(origin, body.endpoint) : null;
     } catch (e) {
       return null;
@@ -181,27 +181,74 @@ const Server = {
       return hit.endpoint ? { status: 'found', origin, endpoint: hit.endpoint, source: hit.source, extensionAllowed: hit.extensionAllowed }
         : { status: 'none', origin };
     }
-    const site = await Server.site(origin);
-    const tried = new Set();
-    const candidates = [];
-    if (site.override) candidates.push(['override', () => Server.endpointFrom(origin, site.override)]);
-    candidates.push(['well-known', () => Server.wellKnown(origin)]);
-    for (const e of Server.jogetEndpoints(tabUrl)) candidates.push(['joget', () => e]);
-    let result = { status: 'none', origin };
-    for (const [source, get] of candidates) {
-      const endpoint = await get();
-      if (!endpoint || tried.has(endpoint)) continue;
-      tried.add(endpoint);
-      const h = await Server.hello(endpoint);
-      if (h.ok) {
-        result = { status: 'found', origin, endpoint, source, extensionAllowed: h.extensionAllowed };
-        break;
-      }
-    }
+    const f = await Server.findEndpoint(tabUrl, await Server.site(origin));
+    const result = f ? { status: 'found', origin, ...f } : { status: 'none', origin };
     const now = await chrome.storage.local.get('found');
     await chrome.storage.local.set({ found: { ...(now.found || {}), [key]: { at: Date.now(), endpoint: result.endpoint, source: result.source,
       extensionAllowed: result.extensionAllowed } } });
     return result;
+  },
+
+  // The candidates in order, each confirmed by hello; probe sends the requests
+  async findEndpoint(tabUrl, site, probe = Server.probe) {
+    const origin = Server.webOrigin(tabUrl);
+    const tried = new Set();
+    const candidates = [];
+    if (site.override) candidates.push(['override', () => Server.endpointFrom(origin, site.override)]);
+    candidates.push(['well-known', () => Server.wellKnown(origin, probe)]);
+    for (const e of Server.jogetEndpoints(tabUrl)) candidates.push(['joget', () => e]);
+    for (const [source, get] of candidates) {
+      const endpoint = await get();
+      if (!endpoint || tried.has(endpoint)) continue;
+      tried.add(endpoint);
+      const h = await Server.hello(endpoint, probe);
+      if (h.ok) return { endpoint, source, extensionAllowed: h.extensionAllowed };
+    }
+    return null;
+  },
+
+  // Is there a BlackBox server on a site BlackBox has no access to? The probes run inside the tab, as same-origin
+  // requests of the page. Chrome allows that only with access to the tab (activeTab, after a click on the toolbar
+  // icon); without it executeScript throws before anything is sent.
+  async peek(tabId, tabUrl) {
+    const origin = Server.webOrigin(tabUrl);
+    if (!origin || !Number.isInteger(tabId)) return { status: 'no-access' };
+    const run = (func, args = []) => chrome.scripting.executeScript({ target: { tabId }, func, args }).then(([r]) => r?.result);
+    try {
+      if ((await run(() => location.origin)) !== origin) return { status: 'no-access' };
+    } catch (e) {
+      return { status: 'no-access' };
+    }
+    const inPage = (url, method) => run(Server.pageProbe, [url, method, Server.PROBE_MAX_BYTES, Server.PROBE_TIMEOUT_MS, Server.API_VERSION]);
+    const f = await Server.findEndpoint(tabUrl, await Server.site(origin), inPage);
+    return f ? { status: 'present', origin, endpoint: f.endpoint } : { status: 'absent', origin };
+  },
+
+  // Runs in the tab (serialized by executeScript, so it uses nothing outside itself): Server.probe's rules
+  pageProbe: async (url, method, maxBytes, timeoutMs, api) => {
+    try {
+      const res = await fetch(url, { method, credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) });
+      if (!res.ok || new URL(res.url).origin !== location.origin || new URL(url).origin !== location.origin) return null;
+      if (!/^application\/json\b/i.test(res.headers.get('content-type') || '') || !res.body) return null;
+      if (Number(res.headers.get('content-length')) > maxBytes) return null;
+      const reader = res.body.getReader();
+      const parts = [];
+      let size = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > maxBytes) {
+          reader.cancel().catch(() => {});
+          return null;
+        }
+        parts.push(value);
+      }
+      const body = JSON.parse(new TextDecoder().decode(await new Blob(parts).arrayBuffer()));
+      return body && typeof body === 'object' && body.service === 'blackbox' && body.api === api ? body : null;
+    } catch (e) {
+      return null;
+    }
   },
 
   async offer(endpoint) {

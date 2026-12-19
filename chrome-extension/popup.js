@@ -33,23 +33,38 @@ async function serverDataNote(rec) {
     return Server.plainHttpNote(found.origin);
   }
   if (found.status === 'no-access') {
-    showAddSite(found.origin);
+    // After a click on the toolbar icon (activeTab) the site can be checked from inside the tab, without access
+    $('addSite').replaceChildren(`Checking ${found.origin} for BlackBox…`);
+    $('addSite').hidden = false;
+    const peek = await Server.peek(activeTab.id, activeTab.url);
+    if (peek.status === 'absent') {
+      $('addSite').hidden = true;
+      return `No BlackBox server found on ${found.origin}: no server data. Set its path in Settings if it has one.`;
+    }
+    showAddSite(found.origin, peek.status === 'present' ? peek.endpoint : null);
     return '';
   }
   if (found.status === 'none') return `No BlackBox server found on ${found.origin}: no server data. Set its path in Settings if it has one.`;
   return '';
 }
 
-function showAddSite(origin) {
+// endpoint: the server the in-tab check found; null when the tab could not be checked
+function showAddSite(origin, endpoint) {
   const joget = Server.looksLikeJoget(activeTab.url);
   const ctx = Server.contextFromUrl(activeTab.url);
   const go = document.createElement('a');
   go.href = '#';
   go.id = 'addSiteLink';
-  go.textContent = joget ? 'Check and add' : 'Use this site\'s BlackBox server…';
-  go.title = `Allows BlackBox to reach ${origin} and looks for a BlackBox server there. Nothing is sent before you click.`;
   go.onclick = (e) => { e.preventDefault(); addSite(origin); };
-  $('addSite').replaceChildren(...(joget ? [`${origin}${ctx} may run BlackBox. `, go] : [go]));
+  if (endpoint) {
+    go.textContent = 'Allow';
+    go.title = `Lets BlackBox reach ${origin} to capture server data and upload recordings there.`;
+    $('addSite').replaceChildren(`${Server.host(endpoint)} runs BlackBox. `, go);
+  } else {
+    go.textContent = joget ? 'Check and add' : 'Use this site\'s BlackBox server…';
+    go.title = `Allows BlackBox to reach ${origin} and looks for a BlackBox server there. Nothing is sent before you click.`;
+    $('addSite').replaceChildren(...(joget ? [`${origin}${ctx} may run BlackBox. `, go] : [go]));
+  }
   $('addSite').hidden = false;
 }
 

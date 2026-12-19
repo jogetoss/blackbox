@@ -24,9 +24,10 @@ Internals and the upload API: [ARCHITECTURE.md](../ARCHITECTURE.md). Server side
 
 Popup → **Settings** (this browser only; server options are in the plugin's [Settings](../guide/settings.md)):
 
-- **Servers**: the sites BlackBox can reach. There is no server address to set: on a page of a server, the popup
-  shows **Check and add** (or **Use this site's BlackBox server…** on a page that doesn't look like Joget). The click
-  asks Chrome for access to that site and looks for its BlackBox server; when none answers, the access is taken back.
+- **Servers**: the sites BlackBox can reach. There is no server address to set: open the popup on a page of the
+  server; it checks the site and shows **<host> runs BlackBox. Allow**. Click **Allow** once per server: Chrome asks
+  for access to that site. (When the popup can't check the tab, it shows **Check and add** or **Use this site's
+  BlackBox server…**, which ask first and look after; with no server the access is taken back.)
   You can also paste the address of any page of the server under **Add a site**. Per site:
   - **Path override** (optional): for a server whose endpoint is not at `<context>/api/blackbox` and that has no
     `/.well-known/blackbox` (e.g. `/api/recordings`). A path on that site only.

@@ -48,7 +48,7 @@ test('popup shows the server options and keeps the choices', async ({ context, e
   const kept = await page.evaluate(() => Quick.get());
   expect(kept.apps).toBe(false);
   expect(await page.evaluate(() => Quick.options({ ...Quick.DEFAULTS, apps: false }))).toEqual({ apps: false, sampleData: 'none' });
-  expect(await page.evaluate(async () => (await chrome.storage.local.get('quickOffer')).quickOffer)).toEqual(me.options);
+  expect(await page.evaluate(async (e) => (await chrome.storage.local.get('offers')).offers[e], `${JOGET}/api/blackbox`)).toEqual(me.options);
 });
 
 test('stop exports the apps; the upload keeps that export', async ({ context, extensionId }) => {
@@ -63,7 +63,7 @@ test('stop exports the apps; the upload keeps that export', async ({ context, ex
 
   const id = 'e2e-stop-' + Date.now();
   await keep(page, extensionId, id, report(Date.now(), id, {
-    [CAPTURE_KEY]: { status: 'on', id: logId, appExport: { state: 'done', sampleData: 'masked', apps: stop.appExport.saved.length } },
+    [CAPTURE_KEY]: { status: 'on', id: logId, endpoint: `${JOGET}/api/blackbox`, appExport: { state: 'done', sampleData: 'masked', apps: stop.appExport.saved.length } },
     options: { apps: true, sampleData: 'masked' },
   }));
   await page.goto(`chrome-extension://${extensionId}/viewer.html?id=${id}`);
@@ -112,7 +112,7 @@ test('apps turned off at stop: the upload exports nothing', async ({ context, ex
 
   const id = 'e2e-off-' + Date.now();
   await keep(page, extensionId, id, report(Date.now(), id, {
-    [CAPTURE_KEY]: { status: 'on', id: logId, appExport: { state: 'off' } }, options: { apps: false, sampleData: 'masked' },
+    [CAPTURE_KEY]: { status: 'on', id: logId, endpoint: `${JOGET}/api/blackbox`, appExport: { state: 'off' } }, options: { apps: false, sampleData: 'masked' },
   }));
   await page.goto(`chrome-extension://${extensionId}/viewer.html?id=${id}`);
   const ok = await page.evaluate(async (id) => Actions.uploadNow((await Store.allRows()).find((r) => r.id === id)), id);

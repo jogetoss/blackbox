@@ -25,8 +25,8 @@ requests, setup, safe to share, other users' traces): [demo/README.md](demo/READ
    copy it to `<wflow>/app_plugins/`.
 2. Load the extension: `chrome://extensions` → **Developer mode** → **Load unpacked** → `chrome-extension/`
    ([details](chrome-extension/README.md#install)).
-3. Log in to Joget in that browser, open the extension's popup on a Joget page and click **Check and add** (once per
-   server). The extension finds `<context>/api/blackbox` by itself.
+3. Log in to Joget in that browser, open the extension's popup on a Joget page and click **Allow** (once per server).
+   The extension finds `<context>/api/blackbox` by itself.
 4. Record. When you stop, the recording uploads and opens at `<context>/blackbox/view?id=<id>`.
 
 Who may upload, capture server data or export apps: [Settings](guide/settings.md).
