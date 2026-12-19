@@ -19,83 +19,14 @@
     e.target.value = '';
     if (file) run(() => importZip(file));
   };
-  window.addEventListener('focus', () => run(async () => {
-    await render();
-    if (Date.now() - serverLoadedAt > 60000) await loadServer();
-  }));
+  window.addEventListener('focus', () => run(render));
 
   run(async () => {
     const recovered = await recoverPartials();
     if (recovered.length) message(`Recovered ${recovered.length} recording(s) interrupted by a crash. They end where the last save was (every 5 s).`);
     await Store.restoreFolder();
     await render();
-    await checkUpload();
-    await loadServer();
   });
-
-  let serverRows = [];
-  let serverLoadedAt = 0;
-  async function loadServer() {
-    serverLoadedAt = Date.now();
-    const settings = await Server.getSettings();
-    const { uploadUrl } = settings;
-    let note = null;
-    serverRows = [];
-    if (uploadUrl && (await Server.hasPermission(uploadUrl))) {
-      try {
-        const res = await Server.list(uploadUrl);
-        const me = res.user?.username;
-        serverRows = (res.recordings || []).filter((m) => m.owner === me).map((m) => serverRow(settings, m));
-      } catch (e) {
-        note = e.status === 401
-          ? ['Log in to ' + new URL(uploadUrl).origin + ' to also list your recordings on the server: ', 'open the server', Server.recordingsPage(uploadUrl)]
-          : ['Could not list your recordings on the server: ' + e.message, '', ''];
-      }
-    }
-    serverNote(note);
-    await render();
-  }
-
-  function serverRow(settings, m) {
-    const { uploadUrl } = settings;
-    const rec = m.recording || {};
-    const s = m.summary;
-    const url = Server.resolve(uploadUrl, m.url) || Server.recordingsPage(uploadUrl);
-    return {
-      kind: 'server', id: m.id, startedAt: rec.startedAt || m.uploadedAt, durationMs: rec.durationMs,
-      tab: { url: rec.tab?.url || '', title: m.title || rec.tab?.title || '' },
-      issues: s ? { errors: s.errors, failedRequests: s.failedRequests, slowRequests: s.slowRequests, slowThresholdMs: s.slowThresholdMs } : null,
-      uploaded: { id: m.id, url: Server.viewLink(settings, m.id, url), at: m.uploadedAt },
-    };
-  }
-
-  function serverNote(note) {
-    const p = $('serverMsg');
-    p.textContent = '';
-    p.hidden = !note;
-    if (!note) return;
-    p.append(note[0]);
-    if (note[2]) {
-      const a = document.createElement('a');
-      a.href = note[2];
-      a.target = '_blank';
-      a.textContent = note[1];
-      p.append(a);
-    }
-  }
-
-  let uploadRefused = '';
-  async function checkUpload() {
-    const { uploadUrl } = await Server.getSettings();
-    if (!uploadUrl || !(await Server.hasPermission(uploadUrl))) return;
-    try {
-      const me = await Server.me(uploadUrl);
-      uploadRefused = me.canUpload ? '' : `You (${me.user.name}) are not allowed to upload recordings. Ask the server's admin.`;
-    } catch (e) {
-      return;
-    }
-    renderBatch();
-  }
 
   function run(fn) {
     Promise.resolve().then(fn).catch(showError);
@@ -118,16 +49,13 @@
   $('batchZip').onclick = () => run(downloadSelected);
   $('batchDelete').onclick = () => run(deleteSelected);
 
-  const canUpload = (r) => r.kind !== 'history' && r.kind !== 'server' && !r.uploaded;
-  const canZip = (r) => r.kind !== 'history' && r.kind !== 'server';
+  const canUpload = (r) => r.kind !== 'history' && !r.uploaded && r.server !== null;
+  const canZip = (r) => r.kind !== 'history';
   const canDelete = (r) => r.kind === 'history' || Actions.canDelete(r);
   const picked = () => rows.filter((r) => selected.has(key(r)));
 
   async function render() {
     rows = await Store.allRows();
-    const listed = new Set(rows.map((r) => r.uploaded?.id).filter(Boolean));
-    rows = rows.concat(serverRows.filter((r) => !listed.has(r.id)))
-      .sort((a, b) => ((a.startedAt || a.id) < (b.startedAt || b.id) ? 1 : -1));
     const keys = new Set(rows.map(key));
     for (const k of [...selected]) if (!keys.has(k)) selected.delete(k);
     const kept = rows.filter((r) => r.kind === 'saved').length;
@@ -158,7 +86,7 @@
       const link = document.createElement('a');
       link.className = 'rec-title';
       link.textContent = r.tab?.title || r.tab?.url || r.id;
-      if (r.kind === 'history' || r.kind === 'server') {
+      if (r.kind === 'history') {
         if (r.uploaded?.url) { link.href = r.uploaded.url; link.target = '_blank'; link.title = 'Opens the uploaded recording on the server'; }
       } else {
         link.href = Store.replayUrl(r);
@@ -169,7 +97,6 @@
       tr.append(issuesCell(r));
       const status = td('');
       status.append(...Store.badges(r));
-      if (r.kind === 'server') status.append(' ', badge('Not in this browser', '', 'Uploaded from another computer or browser, or imported on the server'));
       tr.append(status);
       body.append(tr);
     }
@@ -187,8 +114,7 @@
     $('unlinkFolder').hidden = !f;
     $('folderInfo').textContent = (f ? `Folder: ${f.name} (${state.folderReady ? state.diskItems.length + ' on disk' : 'access needed'}) · ` : '')
       + `${kept} in browser storage (newest ${Store.MAX_KEPT})`
-      + (rows.some((r) => r.kind === 'history') ? ` · ${rows.filter((r) => r.kind === 'history').length} in upload history` : '')
-      + (rows.some((r) => r.kind === 'server') ? ` · ${rows.filter((r) => r.kind === 'server').length} only on the server` : '');
+      + (rows.some((r) => r.kind === 'history') ? ` · ${rows.filter((r) => r.kind === 'history').length} in upload history` : '');
   }
 
   function issuesCell(r) {
@@ -196,7 +122,7 @@
     c.className = 'nowrap';
     const s = r.issues;
     if (!s) {
-      c.append(r.kind === 'history' || r.kind === 'server' ? '' : '–');
+      c.append(r.kind === 'history' ? '' : '–');
       return c;
     }
     c.append(badge(`${s.errors || 0} errors`, s.errors ? 'err' : ''), ' ', badge(`${s.failedRequests || 0} failed`, s.failedRequests ? 'warn' : ''));
@@ -211,10 +137,9 @@
     const sel = picked();
     const n = (f) => sel.filter(f).length;
     $('selCount').textContent = sel.length ? `${sel.length} selected` : 'Tick recordings to act on several at once';
-    label('batchUpload', 'Upload selected', uploadRefused ? 0 : n(canUpload), 'Already uploaded, or no local copy');
-    if (uploadRefused) $('batchUpload').title = uploadRefused;
-    label('batchZip', 'Download ZIP', n(canZip), 'Upload history and server recordings have no local copy');
-    label('batchDelete', 'Delete selected', n(canDelete), 'Recordings on disk can be deleted once uploaded; server copies only on the server');
+    label('batchUpload', 'Upload selected', n(canUpload), 'Already uploaded, no local copy, or no server');
+    label('batchZip', 'Download ZIP', n(canZip), 'Upload history has no local copy');
+    label('batchDelete', 'Delete selected', n(canDelete), 'Recordings on disk can be deleted once uploaded');
     function label(id, text, count, why) {
       $(id).disabled = !count;
       $(id).textContent = count ? `${text} (${count})` : text;
@@ -262,12 +187,18 @@
     if (!Array.isArray(report.console) || !Array.isArray(report.network)) throw new Error('This is not a BlackBox session.json.');
     for (const key of ['serverCapture', 'systemLog']) delete report.recording?.[key]?.id;
     const started = Date.parse(report.recording?.startedAt);
-    const id = started ? recordingId(started) : file.name.replace(/\.zip$/i, '');
+    const id = started ? recordingId(started) : safeId(file.name.replace(/\.zip$/i, ''));
     if (await idbGet(id)) throw new Error('This recording is already in the extension.');
     const video = parts.get('recording.webm') || null;
     await idbAddRecording({ id, savedAt: new Date().toISOString(), video: video && new Blob([video], { type: 'video/webm' }), report, uploaded: null, imported: true });
     message(`Imported ${file.name}.`);
     await render();
+  }
+
+  // The id becomes a Downloads path (actions.js moveToFolder, downloadZip)
+  function safeId(name) {
+    const id = name.replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[.-]+/, '').slice(0, 80);
+    return id || 'imported-' + Date.now();
   }
 
   function message(text) {
