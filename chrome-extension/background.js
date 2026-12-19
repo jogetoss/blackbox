@@ -308,8 +308,16 @@ async function stop(reason) {
   return res;
 }
 
-// Ends the recording and keeps nothing: no recording, no app export. The server's capture data is never uploaded,
-// so its sweep deletes it (Delete server data not uploaded after).
+// The server deletes the capture at once; a plugin without recording-discard gets a stop without app export, and its
+// sweep deletes the capture later (Delete server data not uploaded after)
+async function discardServerCapture(capture) {
+  await stopTagging();
+  if (!capture?.id) return;
+  const res = await postAction(capture.uploadUrl, 'recording-discard', capture.id, {}, secretHeaders(capture)).catch(() => null);
+  if (!res?.ok) await stopServerCapture(capture, { apps: 'false' });
+}
+
+// Ends the recording and keeps nothing: no recording, no app export, no server capture
 async function discard() {
   const rec = await getState();
   if (!rec) return false;
@@ -322,7 +330,7 @@ async function discard() {
   await chrome.debugger.detach({ tabId: rec.tabId }).catch(() => {});
   await stopTagging();
   await toRecorder({ type: 'discard' }).catch(() => {});
-  await stopServerCapture(rec.serverCapture, { apps: 'false' });
+  await discardServerCapture(rec.serverCapture);
   return true;
 }
 

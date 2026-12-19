@@ -122,7 +122,7 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
         }
         String token = "recording-start".equals(action) || "recording-disarm".equals(action)
                 ? OneTimeTokens.tokenFrom(request.getHeader("Authorization")) : null;
-        String secret = "recording-ping".equals(action) || "recording-stop".equals(action)
+        String secret = "recording-ping".equals(action) || "recording-stop".equals(action) || "recording-discard".equals(action)
                 ? request.getHeader(OneTimeTokens.SECRET_HEADER) : null;
         if (post && (token != null || secret != null)) {
             if (!fromExtension) {
@@ -219,6 +219,8 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
                 stopServerCapture(request, response, access, id);
             } else if ("recording-ping".equals(action) && post) {
                 pingServerCapture(request, response, access, id);
+            } else if ("recording-discard".equals(action) && post) {
+                discardServerCapture(response, id, access.user.getUsername());
             } else if ("app-export".equals(action) && !post) {
                 JSONObject pending = ServerCaptureStore.isValidId(id) ? captureMeta(id) : null;
                 if (pending == null || !access.user.getUsername().equals(pending.optString("owner"))) {
@@ -731,7 +733,7 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
     }
 
     static final java.util.Set<String> UPLOAD_ACTIONS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "create", "video", "import", "recording-arm", "recording-start", "recording-stop", "recording-ping"));
+            "create", "video", "import", "recording-arm", "recording-start", "recording-stop", "recording-ping", "recording-discard"));
 
     static boolean secureOrLocal(HttpServletRequest request) {
         if (request.isSecure() || "https".equalsIgnoreCase(request.getHeader("X-Forwarded-Proto"))) {
@@ -905,12 +907,26 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
             }
             return;
         }
+        if ("recording-discard".equals(action)) {
+            discardServerCapture(response, id, owner);
+            return;
+        }
         if (!ServerCapture.store().stop(id, owner, longParam(request, "stoppedAt"), LivenessKnobs.lostMs())) {
             error(response, HttpServletResponse.SC_NOT_FOUND, "Server capture not found.");
             return;
         }
         ServerCapture.close(id);
         json(response, new JSONObject().put("stopped", id));
+    }
+
+    private void discardServerCapture(HttpServletResponse response, String id, String owner) throws IOException, JSONException {
+        if (!ServerCaptureStore.isValidId(id) || !ServerCapture.store().discard(id, owner)) {
+            error(response, HttpServletResponse.SC_NOT_FOUND, "Server capture not found.");
+            return;
+        }
+        // After the owner check; a write the open capture still makes into the deleted folder fails quietly
+        ServerCapture.close(id);
+        json(response, new JSONObject().put("discarded", id));
     }
 
     static JSONObject withLiveness(JSONObject started) throws JSONException {

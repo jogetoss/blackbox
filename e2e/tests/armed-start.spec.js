@@ -93,7 +93,7 @@ test('a recording prepared while logged in captures the server side of a logged-
 
 test('a token works once, only from the extension, and a web page cannot use one', async ({ context, extensionId }) => {
   const { joget, worker } = await setup(context, extensionId);
-  const armed = await worker.evaluate(() => arm().then(() => chrome.storage.session.get('armedToken')).then((s) => s.armedToken));
+  const armed = await worker.evaluate((tabId) => arm(tabId).then(() => chrome.storage.session.get('armedToken')).then((s) => s.armedToken), await tabOn(worker));
   const auth = { Authorization: 'BlackBox-Token ' + armed.token };
   const ttlMin = (armed.expiresAt - Date.now()) / 60_000;
   expect(ttlMin, 'Before-login recordings expire after: 1 to 60 minutes').toBeGreaterThan(0);
@@ -120,7 +120,7 @@ test('a token works once, only from the extension, and a web page cannot use one
 test('Cancel deletes the token on the server, so it no longer counts toward the 3 a user may hold', async ({ context, extensionId }) => {
   const { worker } = await setup(context, extensionId);
   for (let i = 0; i < 4; i++) {
-    const armed = await worker.evaluate(() => arm().then(() => chrome.storage.session.get('armedToken')).then((s) => s.armedToken));
+    const armed = await worker.evaluate((tabId) => arm(tabId).then(() => chrome.storage.session.get('armedToken')).then((s) => s.armedToken), await tabOn(worker));
     expect(armed?.token, `prepare #${i + 1} after cancelling the others`).toBeTruthy();
     await worker.evaluate(() => disarm());
     const again = await post(worker, 'recording-start', await worker.evaluate(() => crypto.randomUUID()),

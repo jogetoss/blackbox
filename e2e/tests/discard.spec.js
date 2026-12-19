@@ -1,11 +1,12 @@
 const { execFileSync } = require('child_process');
-const { test, expect, JOGET, loginJoget, openPopup } = require('./fixtures');
+const { test, expect, JOGET, loginJoget, loginAs, api, openPopup } = require('./fixtures');
 
 const CONTAINER = process.env.BB_CONTAINER || 'j8213';
 const WFLOW = process.env.BB_WFLOW || '/opt/wflow';
 
-function captureMeta(id) {
-  return JSON.parse(execFileSync('docker', ['exec', CONTAINER, 'cat', `${WFLOW}/blackbox/pending/${id}/meta.json`], { encoding: 'utf8' }));
+function pendingExists(id) {
+  return execFileSync('docker', ['exec', CONTAINER, 'sh', '-c', `test -d ${WFLOW}/blackbox/pending/${id} && echo yes || echo no`],
+    { encoding: 'utf8' }).trim() === 'yes';
 }
 
 async function startRecording(context, extensionId) {
@@ -24,7 +25,7 @@ async function startRecording(context, extensionId) {
   return { joget, worker, capture, recorder };
 }
 
-test('Discard in the recorder keeps nothing: no recording, no crash-safety parts, the server capture stopped', async ({ context, extensionId }) => {
+test('Discard in the recorder keeps nothing: no recording, no crash-safety parts, the server capture deleted', async ({ context, extensionId }) => {
   test.setTimeout(90_000);
   const page = await context.newPage();
   await page.goto(`chrome-extension://${extensionId}/recordings.html`);
@@ -33,6 +34,7 @@ test('Discard in the recorder keeps nothing: no recording, no crash-safety parts
 
   const { worker, capture, recorder } = await startRecording(context, extensionId);
   await expect(recorder.locator('#discard')).toBeVisible();
+  expect(pendingExists(capture.id), 'the server holds the capture while recording').toBe(true);
   // At least one crash-safety save (every 5 s), so there is something to clear
   await expect.poll(() => page.evaluate(async () => (await idbPartialKeys()).length), { timeout: 15_000 }).toBeGreaterThan(0);
 
@@ -47,8 +49,7 @@ test('Discard in the recorder keeps nothing: no recording, no crash-safety parts
   expect(await worker.evaluate(() => chrome.action.getBadgeText({}))).toBe('');
   expect(await kept(), 'no recording kept').toBe(before);
   expect(await page.evaluate(async () => (await idbPartialKeys()).length), 'crash-safety parts cleared').toBe(0);
-  await expect.poll(() => captureMeta(capture.id).stoppedAt || 0, { timeout: 10_000 }).toBeGreaterThan(0);
-  expect(['off', undefined], 'no app export').toContain(captureMeta(capture.id).appExport?.state);
+  await expect.poll(() => pendingExists(capture.id), { timeout: 10_000, message: 'the server capture is deleted' }).toBe(false);
   expect(context.pages().some((p) => p.url().includes('viewer.html')), 'no replay page opened').toBe(false);
 });
 
@@ -65,4 +66,28 @@ test('popup: Discard shows only while recording and asks for a second click', as
   await closed;
   expect(await worker.evaluate(() => getState())).toBeNull();
   await expect(popup.locator('#discard')).toBeHidden();
+});
+
+test('recording-discard: only the owner, and the capture is gone', async ({ context }) => {
+  const owner = await context.newPage();
+  await loginJoget(owner);
+  const id = require('crypto').randomUUID();
+  const start = await api(owner, 'recording-start', { id }, 'POST');
+  expect(start.serverCapture?.id, JSON.stringify(start)).toBe(id);
+  expect(pendingExists(id)).toBe(true);
+
+  // As another user (same browser, so the cookies are swapped and put back)
+  const owners = await context.cookies();
+  await context.clearCookies();
+  const p = await context.newPage();
+  const user = process.env.BB_INCOGNITO_USER || 'cat';
+  await loginAs(p, user, user);
+  expect((await api(p, 'recording-discard', { id }, 'POST')).error?.code, 'another user').toBe('404');
+  expect(pendingExists(id)).toBe(true);
+  await context.clearCookies();
+  await context.addCookies(owners);
+
+  expect(await api(owner, 'recording-discard', { id }, 'POST')).toEqual({ discarded: id });
+  expect(pendingExists(id)).toBe(false);
+  expect((await api(owner, 'recording-discard', { id }, 'POST')).error?.code, 'gone').toBe('404');
 });

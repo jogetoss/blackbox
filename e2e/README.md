@@ -100,8 +100,9 @@ BB_JOGET=https://localhost:4219/jw BB_CONTAINER=j912 BB_DB=jw9 npx playwright te
   records the screen, so it runs only with `BB_HEADED=1` (windows open on your desktop for about 15 s; page sound off,
   as tab sound needs a click on the icon). "Record this tab" can't be tested: `chrome.tabCapture` needs that click.
 - `tests/discard.spec.js`: a headless screen recording discarded from the recorder (two clicks) keeps nothing: no
-  recording, no crash-safety parts, no replay page, badge cleared; the server capture is stopped without an app
-  export (read with `docker exec`). The popup shows Discard only while recording. Nothing is uploaded.
+  recording, no crash-safety parts, no replay page, badge cleared; the server's pending folder is deleted (read with
+  `docker exec`). The popup shows Discard only while recording. `recording-discard` through the API: another user
+  (`BB_INCOGNITO_USER`) gets 404 and the capture stays; the owner deletes it. Nothing is uploaded.
 - `tests/heartbeat.spec.js`: a headless screen recording (blank video) pings the server (`lastSeenAt`, `lastSavedAt`,
   `videoBytes` in the capture's `meta.json`, read with `docker exec`), stops with `server-stopped: stopped` after the
   server stopped the capture, and goes on after a 401 with "Server capture ended: logged out". Nothing is uploaded.
