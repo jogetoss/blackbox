@@ -34,6 +34,7 @@ async function serverDataNote(rec) {
   }
   if (found.status === 'no-access') {
     // After a click on the toolbar icon (activeTab) the site can be checked from inside the tab, without access
+    $('addSite').classList.remove('found');
     $('addSite').replaceChildren(`Checking ${found.origin} for BlackBox…`);
     $('addSite').hidden = false;
     const peek = await Server.peek(activeTab.id, activeTab.url);
@@ -52,15 +53,23 @@ async function serverDataNote(rec) {
 function showAddSite(origin, endpoint) {
   const joget = Server.looksLikeJoget(activeTab.url);
   const ctx = Server.contextFromUrl(activeTab.url);
+  $('addSite').classList.toggle('found', !!endpoint);
+  if (endpoint) {
+    const allow = document.createElement('button');
+    allow.id = 'addSiteLink';
+    allow.textContent = 'Allow';
+    allow.onclick = () => addSite(origin);
+    const head = document.createElement('b');
+    head.textContent = `${Server.host(endpoint)} runs BlackBox`;
+    $('addSite').replaceChildren(head, 'Allow access once to capture its server data and upload recordings there.', allow);
+    $('addSite').hidden = false;
+    return;
+  }
   const go = document.createElement('a');
   go.href = '#';
   go.id = 'addSiteLink';
   go.onclick = (e) => { e.preventDefault(); addSite(origin); };
-  if (endpoint) {
-    go.textContent = 'Allow';
-    go.title = `Lets BlackBox reach ${origin} to capture server data and upload recordings there.`;
-    $('addSite').replaceChildren(`${Server.host(endpoint)} runs BlackBox. `, go);
-  } else {
+  {
     go.textContent = joget ? 'Check and add' : 'Use this site\'s BlackBox server…';
     go.title = `Allows BlackBox to reach ${origin} and looks for a BlackBox server there. Nothing is sent before you click.`;
     $('addSite').replaceChildren(...(joget ? [`${origin}${ctx} may run BlackBox. `, go] : [go]));

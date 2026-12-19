@@ -225,7 +225,7 @@ test.describe('with a stub backend', () => {
 
   test('popup: offers Allow where the in-tab check finds a server; falls back without access to the tab', async ({ context, extensionId }) => {
     let popup = await popupFor(context, extensionId, stub.origin + '/page', { activeTab: true });
-    await expect(popup.locator('#addSite')).toContainText(`${new URL(stub.origin).host} runs BlackBox.`);
+    await expect(popup.locator('#addSite')).toContainText(`${new URL(stub.origin).host} runs BlackBox`);
     await expect(popup.locator('#addSiteLink')).toHaveText('Allow');
     await popup.close();
 
