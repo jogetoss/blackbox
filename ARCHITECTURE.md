@@ -34,7 +34,8 @@ Upload URL's own host and port (`Server.resolve`; otherwise no link). The Record
 setting, when set, takes priority over `url`.
 
 The plugin serves this at `<context>/api/blackbox`. All its actions need a login (401 without one), except the one-time token
-and secret requests under "Armed start"; an unknown action,
+and secret requests under "Armed start". It takes only GET and POST: any other method (HEAD, OPTIONS, PUT, …) gets 405
+with `Allow: GET, POST` from `BlackBoxApiFilter`, before login is checked. An unknown action,
 or a known one with the wrong method, gets 400 "Unknown action". Who may do what: see "Permissions".
 
 | Action | Method | Who | Notes |
