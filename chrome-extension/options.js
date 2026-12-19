@@ -62,10 +62,17 @@ async function render() {
 function siteBox(origin, site, found) {
   const box = el('div', 'site');
   box.dataset.origin = origin;
-  box.append(el('h3', '', origin));
-  const known = Object.entries(found).filter(([k, f]) => k.startsWith(origin + '|') && f.endpoint).map(([, f]) => `${f.endpoint} (${source(f.source)})`);
-  const info = el('div', 'found', known.length ? 'Found: ' + [...new Set(known)].join(', ') : 'Not checked yet, or no server found.');
-  box.append(info);
+  // One line: the site, the endpoint path(s) found on it (how, in the tooltip), and Remove
+  const head = el('div', 'head');
+  const title = el('h3', '', new URL(origin).host);
+  title.title = origin;
+  const hits = new Map();
+  for (const [k, f] of Object.entries(found)) if (k.startsWith(origin + '|') && f.endpoint) hits.set(f.endpoint, f.source);
+  const paths = el('span', 'found', hits.size ? [...hits.keys()].map((e) => new URL(e).pathname).join(', ') : 'no server found yet');
+  paths.title = [...hits].map(([e, s]) => `${e} (${source(s)})`).join('\n');
+  title.append(' ', paths);
+  head.append(title);
+  box.append(head);
   const plain = Server.plainHttpNote(origin);
   if (plain) box.append(el('div', 'error', plain));
 
@@ -121,8 +128,11 @@ function siteBox(origin, site, found) {
     await render();
   }), true);
   status.dataset.status = '';
+  remove.classList.add('remove');
+  remove.title = `Takes back BlackBox's access to ${origin} and forgets its settings`;
+  head.append(remove);
   const actions = el('div', 'actions');
-  actions.append(save, check, remove);
+  actions.append(save, check);
   box.append(actions, status);
   return box;
 }
