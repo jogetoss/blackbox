@@ -84,7 +84,7 @@ async function startRecording(b, { openOnServer = false, key = 'serverCapture', 
   const joget = await b.context.newPage();
   await loginJoget(joget);
   await joget.goto(ASSIGNMENT);
-  await b.worker.evaluate(({ u, openOnServer, quick }) => chrome.storage.local.set({ uploadUrl: u, recordPageAudio: false, openOnServer,
+  await b.worker.evaluate(({ u, openOnServer, quick }) => chrome.storage.local.set({ recordPageAudio: false, openOnServer,
     quick: { apps: true, ...quick } }), { u: `${JOGET}/api/blackbox`, openOnServer, quick });
   const tabId = await b.worker.evaluate((o) => chrome.tabs.query({ url: o + '/*' }).then((t) => t[0].id), new URL(JOGET).origin);
   await b.worker.evaluate((tabId) => start(tabId, 'screen').then(() => 'ok'), tabId);

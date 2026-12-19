@@ -12,7 +12,7 @@ async function startRecording(context, extensionId) {
   const joget = await context.newPage();
   await loginJoget(joget);
   const [worker] = context.serviceWorkers().filter((w) => w.url().includes(extensionId));
-  await worker.evaluate((u) => chrome.storage.local.set({ uploadUrl: u, recordPageAudio: false, openOnServer: false }), `${JOGET}/api/blackbox`);
+  await worker.evaluate((u) => chrome.storage.local.set({ recordPageAudio: false, openOnServer: false }), `${JOGET}/api/blackbox`);
   const tabId = await worker.evaluate((o) => chrome.tabs.query({ url: o + '/*' }).then((t) => t[0].id), new URL(JOGET).origin);
   await worker.evaluate((tabId) => start(tabId, 'screen').then(() => 'ok'), tabId);
   let capture;

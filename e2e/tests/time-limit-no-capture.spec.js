@@ -7,9 +7,13 @@ async function startScreen(context, extensionId, uploadUrl, before) {
   await loginJoget(joget);
   const [worker] = context.serviceWorkers().filter((w) => w.url().includes(extensionId));
   if (before) await worker.evaluate(before);
-  await worker.evaluate((u) => (u ? chrome.storage.local.set({ uploadUrl: u, recordPageAudio: false, openOnServer: false })
-    : chrome.storage.local.remove('uploadUrl').then(() => chrome.storage.local.set({ recordPageAudio: false, openOnServer: false }))), uploadUrl);
   const tabId = await worker.evaluate((o) => chrome.tabs.query({ url: o + '/*' }).then((t) => t[0].id), new URL(JOGET).origin);
+  // No server: the tab's site was checked and has no BlackBox endpoint (a cached "not found")
+  await worker.evaluate(async ({ server, tabId }) => {
+    const tab = await chrome.tabs.get(tabId);
+    const found = server ? {} : { [Server.foundKey(tab.url)]: { at: Date.now() } };
+    await chrome.storage.local.set({ recordPageAudio: false, openOnServer: false, found });
+  }, { server: !!uploadUrl, tabId });
   await worker.evaluate((tabId) => start(tabId, 'screen').then(() => 'ok'), tabId);
   let capture;
   await expect.poll(async () => (capture = await worker.evaluate(() => getState().then((r) => r?.startedAt && r.serverCapture))),
@@ -23,7 +27,7 @@ async function stopRecording(worker) {
   await worker.evaluate(() => stop('user').then(() => 'ok'));
 }
 
-test('no Upload URL: the built-in 30-minute limit, no size guard', async ({ context, extensionId }) => {
+test('no server found: the built-in 30-minute limit, no size guard', async ({ context, extensionId }) => {
   const { worker, capture, recorder } = await startScreen(context, extensionId, null);
   expect(capture.status).toBe('off');
   await expect.poll(() => recorder.evaluate(() => limitAt && limitAt - meta.startedAt)).toBe(DEFAULT_MS);

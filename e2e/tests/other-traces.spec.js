@@ -69,7 +69,7 @@ test('the recording keeps its own trace; another user\'s comes apart, marked oth
   try {
     const page = await context.newPage();
     await page.goto(`chrome-extension://${extensionId}/recordings.html`);
-    await page.evaluate((uploadUrl) => chrome.storage.local.set({ uploadUrl, quick: { traces: true, otherTraces: true } }),
+    await page.evaluate((uploadUrl) => chrome.storage.local.set({ quick: { traces: true, otherTraces: true } }),
       `${JOGET}/api/blackbox`);
     const worker = context.serviceWorkers()[0];
     const capture = await worker.evaluate(async (origin) => {

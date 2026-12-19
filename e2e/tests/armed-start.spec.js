@@ -1,5 +1,5 @@
 const { execFileSync } = require('child_process');
-const { test, expect, JOGET, CAPTURE_KEY, loginJoget, api, uploaded } = require('./fixtures');
+const { test, expect, JOGET, CAPTURE_KEY, loginJoget, api, uploaded, openPopup } = require('./fixtures');
 
 const CONTAINER = process.env.BB_CONTAINER || 'j8213';
 const WFLOW = process.env.BB_WFLOW || '/opt/wflow';
@@ -20,7 +20,7 @@ async function setup(context, extensionId) {
   const me = await api(joget, 'me');
   test.skip(!me.options?.arm, 'needs "Allow recordings that start before login" on and a user in Who can upload');
   const [worker] = context.serviceWorkers().filter((w) => w.url().includes(extensionId));
-  await worker.evaluate((u) => chrome.storage.local.set({ uploadUrl: u }), UPLOAD_URL);
+  await worker.evaluate((u) => chrome.storage.local.set({}), UPLOAD_URL);
   return { joget, worker };
 }
 
@@ -34,8 +34,7 @@ const post = (worker, action, id, headers = {}, params = {}) => worker.evaluate(
 test('a recording prepared while logged in captures the server side of a logged-out start and login', async ({ context, extensionId }) => {
   const { joget, worker } = await setup(context, extensionId);
 
-  const popup = await context.newPage();
-  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  const popup = await openPopup(context, extensionId, joget);
   await expect(popup.locator('#armLink')).toBeVisible();
   await popup.click('#armLink');
   await expect(popup.locator('#armNote')).toContainText('Prepared until');

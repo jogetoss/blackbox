@@ -28,7 +28,7 @@ async function setup(context, extensionId, { hang = false, startMs = 42 } = {}) 
       }
       return real(url, init);
     };
-    return chrome.storage.local.set({ uploadUrl, recordPageAudio: false, openOnServer: false });
+    return chrome.storage.local.set({ recordPageAudio: false, openOnServer: false });
   }, { uploadUrl: `${JOGET}/api/blackbox`, hang, startMs });
   const tabId = await worker.evaluate((o) => chrome.tabs.query({ url: o + '/*' }).then((t) => t[0].id), origin);
   await worker.evaluate((tabId) => start(tabId, 'screen').then(() => 'ok'), tabId);

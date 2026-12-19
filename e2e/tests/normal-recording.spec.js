@@ -10,7 +10,7 @@ test('a screen recording in the normal window uploads as BB_USER, with its logs 
   const me = (await api(joget, 'me')).user.username;
   let serverId;
   try {
-    await sw.evaluate((uploadUrl) => chrome.storage.local.set({ uploadUrl, recordPageAudio: false }), `${JOGET}/api/blackbox`);
+    await sw.evaluate((uploadUrl) => chrome.storage.local.set({ recordPageAudio: false }), `${JOGET}/api/blackbox`);
     const tabId = await sw.evaluate((origin) => chrome.tabs.query({ url: origin + '/*' })
       .then((t) => t.find((x) => !x.url.includes('/web/login'))?.id), new URL(JOGET).origin);
     expect(tabId).toBeTruthy();

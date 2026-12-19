@@ -14,8 +14,11 @@ test('server links: http(s) on the upload server only', () => {
 
 test('settings stay out of content scripts; the server pages still get the theme', async ({ context, extensionId }) => {
   const [worker] = context.serviceWorkers();
-  await worker.evaluate(async (joget) => chrome.storage.local.set({ uploadUrl: `${joget}/api/blackbox`, theme: 'dark',
-    textSize: '1.15' }), JOGET);
+  await worker.evaluate(async (joget) => {
+    const found = await Server.discover(`${joget}/web/login`, { fresh: true });
+    if (found.status !== 'found') throw new Error('server not found: ' + found.status);
+    await chrome.storage.local.set({ theme: 'dark', textSize: '1.15' });
+  }, JOGET);
   const page = await context.newPage();
   await expect.poll(async () => {
     await page.goto(`${JOGET}/blackbox/`);
@@ -33,7 +36,7 @@ test('settings stay out of content scripts; the server pages still get the theme
   const inScript = async (expr) => (await cdp.send('Runtime.evaluate', { expression: expr, contextId: world.id,
     awaitPromise: true, returnByValue: true })).result.value;
 
-  expect(await inScript(`chrome.storage.local.get('uploadUrl').then(() => 'read', (e) => 'blocked')`)).toBe('blocked');
+  expect(await inScript(`chrome.storage.local.get('sites').then(() => 'read', (e) => 'blocked')`)).toBe('blocked');
   expect(await inScript(`chrome.runtime.sendMessage({ target: 'background', type: 'get-state' })
     .then((r) => r === undefined ? 'ignored' : 'answered', () => 'ignored')`)).toBe('ignored');
   expect(await inScript(`chrome.runtime.sendMessage({ target: 'background', type: 'display' }).then((r) => r.theme)`)).toBe('dark');

@@ -2,7 +2,7 @@ const { test, expect, JOGET, loginJoget, api } = require('./fixtures');
 
 async function record(context, extensionId, joget, quick) {
   const [sw] = context.serviceWorkers().filter((w) => w.url().includes(extensionId));
-  await sw.evaluate(({ u, s }) => chrome.storage.local.set({ uploadUrl: u, recordPageAudio: false, quick: s }),
+  await sw.evaluate(({ u, s }) => chrome.storage.local.set({ recordPageAudio: false, quick: s }),
     { u: `${JOGET}/api/blackbox`, s: quick });
   const tabId = await sw.evaluate((o) => chrome.tabs.query({ url: o + '/*' })
     .then((t) => t.find((x) => !x.url.includes('/web/login'))?.id), new URL(JOGET).origin);

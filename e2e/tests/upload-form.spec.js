@@ -8,6 +8,7 @@ function report(now, title) {
       stoppedAt: new Date(now).toISOString(),
       durationMs: 8000,
       tab: { title, url: `${JOGET}/web/userview/iService/v/_/req` },
+      serverCapture: { status: 'off', server: new URL(JOGET).origin, endpoint: `${JOGET}/api/blackbox`, message: 'e2e' },
     },
     summary: { console: 0, errors: 0, requests: 1, failedRequests: 0 },
     console: [],
@@ -25,7 +26,7 @@ test('upload form offers masked sample data and the server builds it', async ({ 
   await page.goto(`chrome-extension://${extensionId}/recordings.html`);
   const id = 'e2e-' + Date.now();
   await page.evaluate(async ({ id, uploadUrl, report }) => {
-    await chrome.storage.local.set({ uploadUrl });
+    await chrome.storage.local.set({});
     await idbAddRecording({ id, savedAt: new Date().toISOString(), video: null, report, uploaded: null });
   }, { id, uploadUrl: `${JOGET}/api/blackbox`, report: report(Date.now(), id) });
 
@@ -71,7 +72,7 @@ test('Capture apps data unticked sends sampleData=none', async ({ context, exten
   await page.goto(`chrome-extension://${extensionId}/recordings.html`);
   const id = 'e2e-' + Date.now();
   await page.evaluate(async ({ id, uploadUrl, report }) => {
-    await chrome.storage.local.set({ uploadUrl });
+    await chrome.storage.local.set({});
     await idbAddRecording({ id, savedAt: new Date().toISOString(), video: null, report, uploaded: null });
   }, { id, uploadUrl: `${JOGET}/api/blackbox`, report: report(Date.now(), id) });
   await page.goto(`chrome-extension://${extensionId}/viewer.html?id=${id}`);

@@ -21,7 +21,8 @@ const test = base.extend({
     const ext = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-ext-'));
     fs.cpSync(EXTENSION, ext, { recursive: true });
     const manifest = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'), 'utf8'));
-    manifest.host_permissions = [new URL(JOGET).origin + '/*'];
+    // 127.0.0.1 on any port: the stub backend (stub-server.js); localhost stays without access
+    manifest.host_permissions = [new URL(JOGET).origin + '/*', 'http://127.0.0.1/*'];
     fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(manifest, null, 2));
     const context = await chromium.launchPersistentContext(profile, {
       channel: 'chromium',
@@ -89,6 +90,7 @@ function report(now, title, recording = {}) {
       stoppedAt: new Date(now).toISOString(),
       durationMs: 8000,
       tab: { title, url: `${JOGET}/web/userview/iService/v/_/req` },
+      serverCapture: { status: 'off', server: new URL(JOGET).origin, endpoint: `${JOGET}/api/blackbox`, message: 'e2e' },
       ...recording,
     },
     summary: { console: 0, errors: 0, requests: 1, failedRequests: 0 },
@@ -101,9 +103,18 @@ function report(now, title, recording = {}) {
 async function keep(page, extensionId, id, rep) {
   await page.goto(`chrome-extension://${extensionId}/recordings.html`);
   await page.evaluate(async ({ id, uploadUrl, report }) => {
-    await chrome.storage.local.set({ uploadUrl });
+    await chrome.storage.local.set({});
     await idbAddRecording({ id, savedAt: new Date().toISOString(), video: null, report, uploaded: null });
   }, { id, uploadUrl: `${JOGET}/api/blackbox`, report: rep });
+}
+
+// The popup acts on the active tab, so it is loaded in the background with onPage in front
+async function openPopup(context, extensionId, onPage) {
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await onPage.bringToFront();
+  await popup.reload();
+  return popup;
 }
 
 async function captureAndStop(page, params) {
@@ -162,7 +173,7 @@ async function openIncognito(page, extensionId, profile, urls = []) {
     .toBe('ENABLED');
   await page.goto(`chrome-extension://${extensionId}/recordings.html`);
   await page.evaluate(async ({ uploadUrl, urls }) => {
-    await chrome.storage.local.set({ uploadUrl });
+    await chrome.storage.local.set({});
     for (const url of urls) await chrome.windows.create({ incognito: true, url });
   }, { uploadUrl: `${JOGET}/api/blackbox`, urls: [`${JOGET}/web/login`, ...urls] });
 
@@ -191,5 +202,5 @@ const WHO_AM_I = `fetch(${JSON.stringify(JOGET + '/api/blackbox?action=me')}, { 
 
 module.exports = {
   INCOGNITO_USER, openIncognito, WHO_AM_I,
-  test, expect, JOGET, EXTENSION, LEGACY_EXTENSION, CAPTURE_KEY, ASSIGNMENT, loginAs, loginJoget, api, appsWhenExported, report, keep, captureAndStop, uploaded,
+  test, expect, JOGET, EXTENSION, LEGACY_EXTENSION, CAPTURE_KEY, ASSIGNMENT, loginAs, loginJoget, api, appsWhenExported, report, keep, captureAndStop, uploaded, openPopup,
 };

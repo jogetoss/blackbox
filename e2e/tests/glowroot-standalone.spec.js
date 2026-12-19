@@ -59,7 +59,7 @@ async function fetchBytes(page, url) {
 async function recordSlowAndFailed(context, extensionId, joget) {
   const page = await context.newPage();
   await page.goto(`chrome-extension://${extensionId}/recordings.html`);
-  await page.evaluate((uploadUrl) => chrome.storage.local.set({ uploadUrl, quick: { traces: true, glowrootData: true } }),
+  await page.evaluate((uploadUrl) => chrome.storage.local.set({ quick: { traces: true, glowrootData: true } }),
     `${JOGET}/api/blackbox`);
   const worker = context.serviceWorkers()[0];
   const capture = await worker.evaluate(async (origin) => {

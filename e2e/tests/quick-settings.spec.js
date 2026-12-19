@@ -1,13 +1,11 @@
-const { test, expect, JOGET, CAPTURE_KEY, loginJoget, api, appsWhenExported, report, keep, captureAndStop, uploaded } = require('./fixtures');
+const { test, expect, JOGET, CAPTURE_KEY, loginJoget, api, appsWhenExported, report, keep, captureAndStop, uploaded, openPopup } = require('./fixtures');
 
 test('popup shows the server options and keeps the choices', async ({ context, extensionId }) => {
   const joget = await context.newPage();
   await loginJoget(joget);
   const me = await api(joget, 'me');
-  const page = await context.newPage();
-  await page.goto(`chrome-extension://${extensionId}/recordings.html`);
-  await page.evaluate((uploadUrl) => chrome.storage.local.set({ uploadUrl }), `${JOGET}/api/blackbox`);
-  await page.goto(`chrome-extension://${extensionId}/popup.html`);
+  const page = await openPopup(context, extensionId, joget);
+  await expect(page.locator('#serverInfo')).toHaveText('Server: ' + new URL(JOGET).host);
 
   await expect(page.locator('#qPage')).not.toBeChecked();
   await expect(page.locator('#qAppsRow')).toBeVisible({ visible: !!me.options.apps });
