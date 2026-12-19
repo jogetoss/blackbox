@@ -1,15 +1,236 @@
 const Server = {
-  async getSettings() {
-    const s = await chrome.storage.local.get(['uploadUrl', 'viewUrl']);
-    return { uploadUrl: s.uploadUrl || '', viewUrl: s.viewUrl || '' };
-  },
+  API_VERSION: 1,
+  PROBE_TIMEOUT_MS: 5000,
+  PROBE_MAX_BYTES: 4096,
+  FOUND_TTL_MS: 10 * 60 * 1000,
+  MISS_TTL_MS: 60 * 1000,
 
   notLoggedIn(endpoint) {
     return `Not logged in to ${new URL(endpoint).origin}. Log in there in this browser, then try again.`;
   },
 
-  viewLink(settings, id, serverUrl) {
-    return settings.viewUrl ? settings.viewUrl.split('{id}').join(encodeURIComponent(id)) : serverUrl || '';
+  viewLink(pageUrl, id, serverUrl) {
+    return pageUrl ? pageUrl.split('{id}').join(encodeURIComponent(id)) : serverUrl || '';
+  },
+
+  host(endpoint) {
+    try {
+      return new URL(endpoint).host;
+    } catch (e) {
+      return '';
+    }
+  },
+
+  webOrigin(url) {
+    try {
+      const u = new URL(url);
+      return /^https?:$/.test(u.protocol) ? u.origin : null;
+    } catch (e) {
+      return null;
+    }
+  },
+
+  // Joget serves its pages under <context>/web/, its APIs under <context>/api/ and plugin files under <context>/plugin/
+  contextFromUrl(url) {
+    if (!Server.webOrigin(url)) return null;
+    const m = new URL(url).pathname.match(/^(.*?)\/(?:web|api|plugin)(?:\/|$)/);
+    return m ? m[1] : null;
+  },
+
+  // A path on the site itself: never another origin, a protocol-relative "//host" or a full URL
+  endpointFrom(origin, path) {
+    if (!Server.webOrigin(origin) || new URL(origin).origin !== origin) return null;
+    if (typeof path !== 'string' || !/^\/(?!\/)[^\s?#\\]*$/.test(path)) return null;
+    let u;
+    try {
+      u = new URL(path, origin);
+    } catch (e) {
+      return null;
+    }
+    if (u.origin !== origin) return null;
+    const p = u.pathname.replace(/\/+$/, '');
+    return p ? u.origin + p : null;
+  },
+
+  // The paths tried after the site's override and /.well-known/blackbox
+  jogetEndpoints(tabUrl) {
+    const origin = Server.webOrigin(tabUrl);
+    if (!origin) return [];
+    const ctx = Server.contextFromUrl(tabUrl);
+    const contexts = ctx !== null ? [ctx] : ['/jw', ''];
+    return contexts.map((c) => Server.endpointFrom(origin, c + '/api/blackbox')).filter(Boolean);
+  },
+
+  looksLikeJoget(tabUrl) {
+    return Server.contextFromUrl(tabUrl) !== null;
+  },
+
+  async readSmallJson(res) {
+    if (!/^application\/json\b/i.test(res.headers.get('content-type') || '')) return null;
+    const len = Number(res.headers.get('content-length'));
+    if (len > Server.PROBE_MAX_BYTES) return null;
+    const text = await res.text();
+    if (text.length > Server.PROBE_MAX_BYTES) return null;
+    try {
+      return JSON.parse(text);
+    } catch (e) {
+      return null;
+    }
+  },
+
+  async probe(url, method) {
+    const res = await fetch(url, {
+      method, credentials: 'omit', redirect: 'error', cache: 'no-store',
+      signal: AbortSignal.timeout(Server.PROBE_TIMEOUT_MS),
+    });
+    if (!res.ok || new URL(res.url).origin !== new URL(url).origin) return null;
+    const body = await Server.readSmallJson(res);
+    return body && typeof body === 'object' && body.service === 'blackbox' && body.api === Server.API_VERSION ? body : null;
+  },
+
+  // POST: Chrome sends the extension's Origin on POSTs only, and the server needs it for extensionAllowed
+  async hello(endpoint) {
+    try {
+      const body = await Server.probe(endpoint + '?action=hello', 'POST');
+      return body ? { ok: true, extensionAllowed: body.extensionAllowed !== false } : { ok: false };
+    } catch (e) {
+      return { ok: false };
+    }
+  },
+
+  async wellKnown(origin) {
+    try {
+      const body = await Server.probe(origin + '/.well-known/blackbox', 'GET');
+      return body ? Server.endpointFrom(origin, body.endpoint) : null;
+    } catch (e) {
+      return null;
+    }
+  },
+
+  async sites() {
+    return (await chrome.storage.local.get('sites')).sites || {};
+  },
+
+  async site(origin) {
+    return (await Server.sites())[origin] || {};
+  },
+
+  async setSite(origin, changes) {
+    const sites = await Server.sites();
+    const next = { ...sites[origin], ...changes };
+    for (const k of Object.keys(next)) if (next[k] === '' || next[k] == null) delete next[k];
+    if (Object.keys(next).length) sites[origin] = next;
+    else delete sites[origin];
+    await chrome.storage.local.set({ sites });
+  },
+
+  async forgetSite(origin) {
+    const { sites = {}, found = {}, offers = {} } = await chrome.storage.local.get(['sites', 'found', 'offers']);
+    delete sites[origin];
+    for (const k of Object.keys(found)) if (k.startsWith(origin + '|')) delete found[k];
+    for (const k of Object.keys(offers)) if (k.startsWith(origin + '/')) delete offers[k];
+    await chrome.storage.local.set({ sites, found, offers });
+  },
+
+  foundKey(tabUrl) {
+    const ctx = Server.contextFromUrl(tabUrl);
+    return Server.webOrigin(tabUrl) + '|' + (ctx === null ? '*' : ctx);
+  },
+
+  async forget(tabUrl) {
+    const { found = {} } = await chrome.storage.local.get('found');
+    delete found[Server.foundKey(tabUrl)];
+    await chrome.storage.local.set({ found });
+  },
+
+  // The BlackBox endpoint for a page: the site's path override, then /.well-known/blackbox, then the Joget rule.
+  // Each must answer hello. Sends nothing to a site without host access.
+  async discover(tabUrl, { fresh = false } = {}) {
+    const origin = Server.webOrigin(tabUrl);
+    if (!origin) return { status: 'not-web' };
+    if (!(await Server.hasPermission(origin))) return { status: 'no-access', origin };
+    const key = Server.foundKey(tabUrl);
+    const { found = {} } = await chrome.storage.local.get('found');
+    const hit = found[key];
+    if (!fresh && hit && Date.now() - hit.at < (hit.endpoint ? Server.FOUND_TTL_MS : Server.MISS_TTL_MS)) {
+      return hit.endpoint ? { status: 'found', origin, endpoint: hit.endpoint, source: hit.source, extensionAllowed: hit.extensionAllowed }
+        : { status: 'none', origin };
+    }
+    const site = await Server.site(origin);
+    const tried = new Set();
+    const candidates = [];
+    if (site.override) candidates.push(['override', () => Server.endpointFrom(origin, site.override)]);
+    candidates.push(['well-known', () => Server.wellKnown(origin)]);
+    for (const e of Server.jogetEndpoints(tabUrl)) candidates.push(['joget', () => e]);
+    let result = { status: 'none', origin };
+    for (const [source, get] of candidates) {
+      const endpoint = await get();
+      if (!endpoint || tried.has(endpoint)) continue;
+      tried.add(endpoint);
+      const h = await Server.hello(endpoint);
+      if (h.ok) {
+        result = { status: 'found', origin, endpoint, source, extensionAllowed: h.extensionAllowed };
+        break;
+      }
+    }
+    const now = await chrome.storage.local.get('found');
+    await chrome.storage.local.set({ found: { ...(now.found || {}), [key]: { at: Date.now(), endpoint: result.endpoint, source: result.source,
+      extensionAllowed: result.extensionAllowed } } });
+    return result;
+  },
+
+  async offer(endpoint) {
+    return endpoint ? ((await chrome.storage.local.get('offers')).offers || {})[endpoint] || null : null;
+  },
+
+  async setOffer(endpoint, options) {
+    const { offers = {} } = await chrome.storage.local.get('offers');
+    offers[endpoint] = options || null;
+    await chrome.storage.local.set({ offers });
+  },
+
+  // The server a recording was made with; an older recording (before detection) may carry only its capture URL
+  recordingEndpoint(report) {
+    const c = report?.recording?.serverCapture || report?.recording?.systemLog;
+    const e = c?.endpoint || c?.uploadUrl;
+    if (typeof e !== 'string') return null;
+    const origin = Server.webOrigin(e);
+    return origin && Server.endpointFrom(origin, new URL(e).pathname) === e ? e : null;
+  },
+
+  // Where a local recording may be uploaded: its own server only. Imported recordings stay local.
+  async uploadTarget(row, report) {
+    if (!row || row.imported || row.kind === 'history' || row.kind === 'server') return null;
+    const own = Server.recordingEndpoint(report);
+    if (own) return own;
+    const { legacyUploadUrl, migratedAt } = await chrome.storage.local.get(['legacyUploadUrl', 'migratedAt']);
+    const started = Date.parse(report?.recording?.startedAt);
+    return legacyUploadUrl && started && migratedAt && started < migratedAt ? legacyUploadUrl : null;
+  },
+
+  // Once: the old single Upload URL becomes that site's override (only when the Joget rule would not find it)
+  async migrate() {
+    const old = await chrome.storage.local.get(['uploadUrl', 'viewUrl', 'quickOffer']);
+    if (!('uploadUrl' in old) && !('viewUrl' in old) && !('quickOffer' in old)) return false;
+    const changes = {};
+    let origin = null;
+    try {
+      const u = new URL(Server.normalize(old.uploadUrl || ''));
+      origin = u.origin;
+      const endpoint = Server.endpointFrom(origin, u.pathname);
+      if (endpoint) {
+        changes.legacyUploadUrl = endpoint;
+        changes.migratedAt = Date.now();
+        const site = {};
+        if (!/\/api\/blackbox$/.test(u.pathname)) site.override = u.pathname;
+        if (old.viewUrl && /^https?:\/\//.test(old.viewUrl) && old.viewUrl.includes('{id}')) site.pageUrl = old.viewUrl;
+        if (Object.keys(site).length) changes.sites = { ...(await Server.sites()), [origin]: { ...(await Server.site(origin)), ...site } };
+        if (old.quickOffer) changes.offers = { ...((await chrome.storage.local.get('offers')).offers || {}), [endpoint]: old.quickOffer };
+      }
+    } catch (e) { }
+    await chrome.storage.local.set(changes);
+    await chrome.storage.local.remove(['uploadUrl', 'viewUrl', 'quickOffer']);
+    return true;
   },
 
   normalize(url) {
@@ -17,9 +238,9 @@ const Server = {
     try {
       u = new URL(url.trim());
     } catch (e) {
-      throw new Error('Enter a URL like https://example.com/api/blackbox');
+      throw new Error('Enter a URL like https://example.com/jw/web/console/home');
     }
-    if (!/^https?:$/.test(u.protocol)) throw new Error('The Upload URL must start with http:// or https://');
+    if (!/^https?:$/.test(u.protocol)) throw new Error('The address must start with http:// or https://');
     return (u.origin + u.pathname).replace(/\/+$/, '');
   },
 
@@ -33,6 +254,11 @@ const Server = {
 
   requestPermission(endpoint) {
     return chrome.permissions.request({ origins: this.origins(endpoint) });
+  },
+
+  async allowedOrigins() {
+    const { origins = [] } = await chrome.permissions.getAll();
+    return origins.map((o) => o.replace(/\/\*$/, '')).filter((o) => Server.webOrigin(o) === o);
   },
 
   resolve(endpoint, path) {
@@ -59,7 +285,7 @@ const Server = {
         let message = res?.error?.message;
         if (!message) {
           message = xhr.status === 404 || !res
-            ? 'No BlackBox upload endpoint at ' + endpoint + '. Check the Upload URL in Settings.'
+            ? 'No BlackBox endpoint at ' + endpoint + '.'
             : 'Request failed (HTTP ' + xhr.status + ').';
         }
         const err = new Error(message);
