@@ -1,6 +1,5 @@
 target/
 releases/
-e2e/node_modules/
-e2e/test-results/
-e2e/playwright-report/
+# Playwright browser tests: kept locally, not in the repo
+e2e/
 docs/

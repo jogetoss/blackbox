@@ -10,7 +10,6 @@ How the extension (`chrome-extension/`) and the Joget plugin (`src/`) work insid
 | `README.md` | Plugin: features, quick start, compatibility, build |
 | `guide/` | Plugin guide: settings, security, server data, liveness and limits, apps, storage |
 | `UPGRADE.md` | Breaking changes between releases |
-| `e2e/README.md` | Browser tests of the extension (Playwright, its own Chromium) against a running Joget |
 | `chrome-extension/README.md` | Extension: install, settings, record, recordings, replay |
 | `ARCHITECTURE.md` | This file: internals, API, permissions, storage |
 | `docs/` (git-ignored) | Working notes: demo videos and slides (`DEMO-VIDEOS.md`, `SLIDES-*.md`, `demo-app/`), and the session logs in `docs/sessions/<date>-<topic>.md` (what each work session did and what is next; a resumed session reads its own) |
@@ -831,7 +830,7 @@ serverCapture?}`, the recording in progress (`startedAt` once a source is picked
 **Incognito:** the manifest sets `"incognito": "split"`, so an incognito window gets its own service worker and
 extension pages with incognito's cookies: calls to a server use that window's login. The two copies can't
 message each other. IndexedDB belongs to each copy (incognito's goes when incognito closes). Shared by both copies
-(checked by `e2e/tests/incognito.spec.js`): `chrome.storage.local`, `chrome.storage.session`, the session rules and
+(checked in Playwright's Chromium): `chrome.storage.local`, `chrome.storage.session`, the session rules and
 the toolbar badge. So the recording in progress is `rec`, or `recIncognito` in the incognito copy (`REC_KEY` in
 `report.js`); the capture rule is id 1, or 2 in incognito; and clearing the badge keeps it while the other copy
 records. A normal and an incognito recording can run at the same time. `chrome.extension.inIncognitoContext` also
@@ -923,7 +922,7 @@ the tab's sound, so they still start without it).
   seeks far past the end once, which makes Chrome scan the file and find the real duration.
 - **Untrusted text:** recorded text comes from other pages, and `session.json` can be crafted, so the viewer shows it
   with `textContent`, never `innerHTML`. **Copy as cURL** single-quotes every value for the shell, puts a URL that
-  starts with `-` after `--url`, and turns a method that isn't 1–20 letters into GET (`e2e/tests/curl.spec.js`).
+  starts with `-` after `--url`, and turns a method that isn't 1–20 letters into GET.
 
 **Sound.** Page sound comes from `chrome.tabCapture` on the started tab in every mode, because the picker shares
 system audio only for a screen on Windows and ChromeOS (Linux and macOS get none, and windows never have sound).

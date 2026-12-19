@@ -68,7 +68,6 @@ Upgrading from an earlier release: [UPGRADE.md](UPGRADE.md).
 | [UPGRADE.md](UPGRADE.md) | Breaking changes between releases |
 | [chrome-extension/README.md](chrome-extension/README.md) | The extension: install, record, recordings, replay |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Internals and the API |
-| [e2e/README.md](e2e/README.md) | Browser tests |
 
 ## Build
 
