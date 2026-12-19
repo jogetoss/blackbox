@@ -7,15 +7,73 @@ async function bg(msg) {
   return res;
 }
 
+let activeTab = null;
+let here = null;
+
+function currentServer(fresh) {
+  if (!here || fresh) {
+    here = chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+      activeTab = tab || null;
+      return tab?.url ? Server.discover(tab.url, { fresh }) : { status: 'not-web' };
+    });
+  }
+  return here;
+}
+
 async function serverDataNote(rec) {
+  $('serverInfo').hidden = true;
+  $('addSite').hidden = true;
   if (rec) return rec.serverCapture?.status === 'off' ? `Server data off: ${rec.serverCapture.message}` : '';
-  const { uploadUrl } = await chrome.storage.local.get('uploadUrl');
-  if (!uploadUrl) return 'No Upload URL in Settings: no server data.';
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!/^https?:/.test(tab?.url || '')) return '';
-  const server = new URL(uploadUrl).origin;
-  const here = new URL(tab.url).origin;
-  return server === here ? '' : `Server data comes only from ${server}, but this tab is on ${here}. Change the Upload URL in Settings if needed.`;
+  const found = await currentServer();
+  if (found.status === 'found') {
+    $('serverInfo').textContent = 'Server: ' + Server.host(found.endpoint);
+    $('serverInfo').title = found.endpoint;
+    $('serverInfo').hidden = false;
+    return found.extensionAllowed ? '' : 'This server runs BlackBox but does not accept this extension. Ask its admin.';
+  }
+  if (found.status === 'no-access') {
+    showAddSite(found.origin);
+    return '';
+  }
+  if (found.status === 'none') return `No BlackBox server found on ${found.origin}: no server data. Set its path in Settings if it has one.`;
+  return '';
+}
+
+function showAddSite(origin) {
+  const joget = Server.looksLikeJoget(activeTab.url);
+  const ctx = Server.contextFromUrl(activeTab.url);
+  const go = document.createElement('a');
+  go.href = '#';
+  go.id = 'addSiteLink';
+  go.textContent = joget ? 'Check and add' : 'Use this site\'s BlackBox server…';
+  go.title = `Allows BlackBox to reach ${origin} and looks for a BlackBox server there. Nothing is sent before you click.`;
+  go.onclick = (e) => { e.preventDefault(); addSite(origin); };
+  $('addSite').replaceChildren(...(joget ? [`${origin}${ctx} may run BlackBox. `, go] : [go]));
+  $('addSite').hidden = false;
+}
+
+// The click is the user gesture chrome.permissions.request needs; a failed check takes the access back
+async function addSite(origin) {
+  $('error').textContent = '';
+  let granted;
+  try {
+    granted = await chrome.permissions.request({ origins: [origin + '/*'] });
+  } catch (e) {
+    return showError(e);
+  }
+  if (!granted) return showError(new Error(`BlackBox needs access to ${origin} to look for its server.`));
+  $('addSite').replaceChildren(`Looking for a BlackBox server on ${origin}…`);
+  const found = await currentServer(true);
+  if (found.status !== 'found') {
+    await chrome.permissions.remove({ origins: [origin + '/*'] }).catch(() => {});
+    here = null;
+    $('addSite').hidden = true;
+    $('serverNote').replaceChildren(...linkify(`No BlackBox server found on ${origin}. Set its path in Settings if it has one.`));
+    $('serverNote').hidden = false;
+    return;
+  }
+  render(null);
+  initQuick().catch(showError);
 }
 
 function linkify(text) {
@@ -44,7 +102,7 @@ const QUICK_BOXES = [['qApps', 'apps'], ['qSample', 'sample'], ['qMask', 'mask']
 let offer = null;
 
 async function initQuick() {
-  const s = await chrome.storage.local.get(['recordPageAudio', 'recordMic', 'quickOffer']);
+  const s = await chrome.storage.local.get(['recordPageAudio', 'recordMic']);
   $('qPage').checked = s.recordPageAudio === true;
   $('qMic').checked = !!s.recordMic;
   $('qPage').onchange = () => chrome.storage.local.set({ recordPageAudio: $('qPage').checked });
@@ -54,22 +112,24 @@ async function initQuick() {
     $(box).checked = !!q[key];
     $(box).onchange = () => { Quick.set({ [key]: $(box).checked }); showQuick(offer); };
   }
-  showQuick(s.quickOffer || null);
-  const fresh = await serverOffer().catch(() => undefined);
+  const found = await currentServer();
+  const endpoint = found.status === 'found' && found.extensionAllowed ? found.endpoint : null;
+  showQuick(await Server.offer(endpoint));
+  if (!endpoint) return;
+  const fresh = await serverOffer(endpoint).catch(() => undefined);
   if (fresh !== undefined) {
     showQuick(fresh);
-    await chrome.storage.local.set({ quickOffer: fresh });
+    await Server.setOffer(endpoint, fresh);
   }
 }
 
-async function serverOffer() {
-  const { uploadUrl } = await Server.getSettings();
-  if (!uploadUrl || !(await Server.hasPermission(uploadUrl))) return null;
+async function serverOffer(endpoint) {
   try {
-    return (await Server.me(uploadUrl)).options || null;
+    $('qNote').hidden = true;
+    return (await Server.me(endpoint)).options || null;
   } catch (e) {
     if (e.status === 401) {
-      $('qNote').textContent = `Log in to ${new URL(uploadUrl).origin} for the server's options.`;
+      $('qNote').textContent = `Log in to ${new URL(endpoint).origin} for the server's options.`;
       $('qNote').hidden = false;
       return null;
     }
@@ -124,7 +184,8 @@ $('armLink').onclick = async (e) => {
   e.preventDefault();
   $('error').textContent = '';
   try {
-    await bg({ type: 'arm' });
+    await currentServer();
+    await bg({ type: 'arm', tabId: activeTab?.id });
   } catch (err) {
     showError(err);
   }

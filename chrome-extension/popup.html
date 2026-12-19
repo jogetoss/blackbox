@@ -19,6 +19,9 @@
     #stop { background: var(--danger); }
     #status { margin-top: 8px; color: var(--muted); min-height: 1em; }
     #serverNote, #incognitoNote { margin-top: 8px; color: var(--warn); overflow-wrap: anywhere; }
+    #serverInfo, #addSite { margin-top: 8px; color: var(--muted); overflow-wrap: anywhere; }
+    #addSiteLink { font-weight: 600; text-decoration: none; }
+    #addSiteLink:hover { text-decoration: underline; }
     #error { margin-top: 8px; color: var(--danger); white-space: pre-wrap; }
     #viewer, #settings { display: inline-block; margin: 10px 16px 0 0; font-weight: 600; text-decoration: none; }
     #viewer:hover, #settings:hover { text-decoration: underline; }
@@ -71,6 +74,8 @@
   </div>
   <button id="stop" hidden>Stop &amp; save</button>
   <div id="status"></div>
+  <div id="serverInfo" hidden></div>
+  <div id="addSite" hidden></div>
   <div id="serverNote" hidden></div>
   <div id="incognitoNote" hidden></div>
   <a href="#" id="viewer">Recordings</a>

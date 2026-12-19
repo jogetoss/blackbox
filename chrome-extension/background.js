@@ -1,4 +1,4 @@
-importScripts('idb.js', 'report.js', 'quick.js');
+importScripts('idb.js', 'report.js', 'quick.js', 'server.js');
 
 const MAX_BODY_CHARS = 1024 * 1024;
 const BODY_TYPES = new Set(['XHR', 'Fetch', 'Document', 'EventSource', 'Other']);
@@ -30,9 +30,22 @@ async function getArmed() {
   return null;
 }
 
-async function arm() {
-  const { uploadUrl } = await chrome.storage.local.get('uploadUrl');
-  if (!uploadUrl) throw new Error('Set the Upload URL in Settings first.');
+async function tabServer(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  return { tab, found: await Server.discover(tab.url) };
+}
+
+function noServerMessage(found) {
+  if (found.status === 'not-web') return 'Not a web page: no server data.';
+  if (found.status === 'no-access') return `BlackBox has no access to ${found.origin}: click Check and add in the popup.`;
+  if (found.status === 'none') return `No BlackBox server found on ${found.origin}.`;
+  return 'This server runs BlackBox but does not accept this extension. Ask its admin.';
+}
+
+async function arm(tabId) {
+  const { found } = await tabServer(tabId);
+  if (found.status !== 'found' || !found.extensionAllowed) throw new Error(noServerMessage(found));
+  const uploadUrl = found.endpoint;
   const q = await Quick.get();
   const res = await postAction(uploadUrl, 'recording-arm', '', captureParams(q));
   const body = await res.json().catch(() => null);
@@ -209,12 +222,12 @@ async function clearBadge() {
 }
 
 async function startServerCapture(tabId) {
-  const { uploadUrl } = await chrome.storage.local.get('uploadUrl');
-  if (!uploadUrl) return { status: 'off', message: 'No Upload URL in Settings.' };
-  const origin = new URL(uploadUrl).origin;
-  if (!(await chrome.permissions.contains({ origins: [origin + '/*'] }))) {
-    return { status: 'off', message: `No access to ${origin} (Settings > Save).` };
-  }
+  const { tab, found } = await tabServer(tabId);
+  if (found.status !== 'found') return { status: 'off', ...(found.origin ? { server: found.origin } : {}), message: noServerMessage(found) };
+  const uploadUrl = found.endpoint;
+  const endpoint = uploadUrl;
+  const origin = found.origin;
+  if (!found.extensionAllowed) return { status: 'off', server: origin, endpoint, message: noServerMessage(found) };
   const id = crypto.randomUUID();
   let slowMs;
   let pingMs, lostMs;
@@ -237,10 +250,12 @@ async function startServerCapture(tabId) {
     if (!res.ok) {
       const message = res.status === 401 ? (token ? body?.error?.message || 'The prepared recording expired.' : `Not logged in to ${origin}.`)
         : body?.error?.message || `HTTP ${res.status}`;
-      return { status: 'off', server: origin, message, maxRecordingMs, startMs };
+      if (res.status === 404) await Server.forget(tab.url);
+      return { status: 'off', server: origin, endpoint, message, maxRecordingMs, startMs };
     }
   } catch (e) {
-    return { status: 'off', server: origin, message: e instanceof TypeError ? `Could not reach ${origin}` : e.message };
+    await Server.forget(tab.url);
+    return { status: 'off', server: origin, endpoint, message: e instanceof TypeError ? `Could not reach ${origin}` : e.message };
   }
   await chrome.declarativeNetRequest.updateSessionRules({
     removeRuleIds: [CAPTURE_RULE],
@@ -251,7 +266,7 @@ async function startServerCapture(tabId) {
       condition: { tabIds: [tabId, chrome.tabs.TAB_ID_NONE], urlFilter: '|' + origin + '/', resourceTypes: ALL_RESOURCE_TYPES },
     }],
   });
-  return { status: 'on', id, server: origin, uploadUrl, slowMs, pingMs, lostMs, maxRecordingMs, maxSizeMb, startMs,
+  return { status: 'on', id, server: origin, endpoint, uploadUrl, slowMs, pingMs, lostMs, maxRecordingMs, maxSizeMb, startMs,
     ...(captureSecret ? { captureSecret, armed: true } : {}) };
 }
 
@@ -314,7 +329,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     'server-skip': () => serverSkip(msg.waitedMs || 0),
     'recording-started': () => recordingStarted(msg.startedAt),
     'stop': () => stop(msg.reason || 'user'),
-    'arm': () => arm(),
+    'arm': () => (Number.isInteger(msg.tabId) ? arm(msg.tabId) : Promise.reject(new Error('No tab.'))),
     'disarm': () => disarm(),
     'get-armed': () => getArmed().then((a) => (a ? { uploadUrl: a.uploadUrl, expiresAt: a.expiresAt } : null)),
   };
@@ -386,30 +401,43 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
 
 chrome.runtime.onStartup.addListener(() => {
   recoverPartials().catch((e) => console.warn('Could not recover recordings:', e));
-  syncServerPages();
 });
 
 let serverPagesSync = Promise.resolve();
 
-function syncServerPages() {
-  serverPagesSync = serverPagesSync.then(async () => {
-    await chrome.scripting.unregisterContentScripts();
-    const { uploadUrl } = await chrome.storage.local.get('uploadUrl');
-    if (!uploadUrl) return;
-    const url = new URL(uploadUrl);
-    const context = url.pathname.match(/^(.*)\/api\/blackbox$/)?.[1];
-    if (context === undefined) return;
-    if (!(await chrome.permissions.contains({ origins: [url.origin + '/*'] }))) return;
-    await chrome.scripting.registerContentScripts([{
-      id: 'server-pages',
-      matches: [url.origin + context + '/blackbox/*'],
-      js: ['theme.js'],
-      runAt: 'document_start',
-    }]);
-  }).catch((e) => console.warn('Could not set Theme and Text size for the upload server\'s pages:', e));
+// Theme and Text size on the BlackBox pages (<context>/blackbox/*) of every Joget server found on an allowed site
+async function serverPageMatches() {
+  const { found = {}, legacyUploadUrl } = await chrome.storage.local.get(['found', 'legacyUploadUrl']);
+  const allowed = new Set(await Server.allowedOrigins());
+  const endpoints = Object.values(found).map((f) => f.endpoint).concat(legacyUploadUrl || []);
+  const matches = new Set();
+  for (const e of endpoints) {
+    if (typeof e !== 'string') continue;
+    const u = new URL(e);
+    const context = u.pathname.match(/^(.*)\/api\/blackbox$/)?.[1];
+    if (context !== undefined && allowed.has(u.origin)) matches.add(u.origin + context + '/blackbox/*');
+  }
+  return [...matches].sort();
 }
 
-chrome.runtime.onInstalled.addListener(syncServerPages);
+function syncServerPages() {
+  serverPagesSync = serverPagesSync.then(async () => {
+    const matches = await serverPageMatches();
+    const [now] = await chrome.scripting.getRegisteredContentScripts({ ids: ['server-pages'] });
+    if (JSON.stringify(now?.matches?.slice().sort() || []) === JSON.stringify(matches)) return;
+    if (now) await chrome.scripting.unregisterContentScripts({ ids: ['server-pages'] });
+    if (!matches.length) return;
+    await chrome.scripting.registerContentScripts([{ id: 'server-pages', matches, js: ['theme.js'], runAt: 'document_start' }]);
+  }).catch((e) => console.warn('Could not set Theme and Text size for the servers\' pages:', e));
+}
+
+chrome.permissions.onRemoved.addListener(async ({ origins = [] }) => {
+  for (const o of origins) {
+    const origin = o.replace(/\/\*$/, '');
+    if (Server.webOrigin(origin) === origin) await Server.forgetSite(origin);
+  }
+  syncServerPages();
+});
 chrome.permissions.onAdded.addListener(syncServerPages);
-chrome.permissions.onRemoved.addListener(syncServerPages);
-chrome.storage.onChanged.addListener((c) => { if (c.uploadUrl) syncServerPages(); });
+chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && (c.found || c.legacyUploadUrl)) syncServerPages(); });
+Server.migrate().catch((e) => console.warn('Could not move the old Upload URL setting:', e)).then(syncServerPages);

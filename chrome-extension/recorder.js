@@ -151,7 +151,7 @@ async function pickAndStart() {
   meta.startup = startup.timings;
   meta.serverCapture = startup.serverCapture;
   meta.options = Quick.options(await Quick.get());
-  maskOn = Mask.on((await chrome.storage.local.get('quickOffer')).quickOffer, await Quick.get());
+  maskOn = Mask.on(await Server.offer(meta.serverCapture?.endpoint), await Quick.get());
   meta.credentialsMasked = maskOn;
   meta.userAgent = navigator.userAgent;
   recId = recordingId(startedAt);
