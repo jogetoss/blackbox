@@ -21,6 +21,17 @@
     .hint { color: var(--muted); margin: 6px 0 0; }
     #status { margin-top: 14px; min-height: 1.5em; }
     .ok { color: var(--ok); }
+    h2 { font-size: 16px; margin: 0 0 4px; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .row button { margin-top: 0; white-space: nowrap; }
+    .site { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+    .site h3 { font-size: 14px; margin: 0; overflow-wrap: anywhere; }
+    .site .found { color: var(--muted); margin: 2px 0 6px; overflow-wrap: anywhere; }
+    .site label { font-weight: 600; margin-top: 8px; }
+    .site .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .site .actions button { margin-top: 10px; }
+    .site .actions button.plain { background: transparent; color: var(--fg); border: 1px solid var(--field-line); }
+    .site.pick { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: 4px; }
     .error { color: var(--danger); }
     label.check { display: flex; align-items: center; gap: 8px; }
     label.check input { width: auto; }
@@ -29,24 +40,27 @@
 <body>
   <h1>BlackBox settings</h1>
   <section>
-    <label for="url">Upload URL</label>
-    <input id="url" type="url" placeholder="https://example.com/api/blackbox">
-    <p class="hint">The BlackBox upload endpoint of the server that stores recordings.
-      Uploads use your login on that server in this browser.</p>
+    <h2>Servers</h2>
+    <p class="hint">BlackBox finds the BlackBox server of the page you record on by itself: open the popup on a page of
+      the server and click <b>Check and add</b> once. Each recording is uploaded only to the server it was recorded on.
+      A recording made where no server was found stays on this computer.</p>
 
-    <label for="viewUrl">Recording page URL <span class="optional">(optional)</span></label>
-    <input id="viewUrl" type="url" placeholder="Empty: the link the server sends, e.g. https://example.com/view?id={id}">
-    <p class="hint">Opened by <b>Open uploaded</b>. <code>{id}</code> is replaced with the recording's id on the server.</p>
-
-    <button id="save">Save</button>
+    <label for="addUrl">Add a site</label>
+    <div class="row">
+      <input id="addUrl" type="url" spellcheck="false" placeholder="Paste the address of any page on the server, e.g. https://example.com/jw/web/console/home">
+      <button id="add">Add</button>
+    </div>
     <div id="status"></div>
+
+    <div id="sitesEmpty" class="hint">No sites yet.</div>
+    <div id="sites"></div>
   </section>
 
   <section>
     <label class="check"><input id="openOnServer" type="checkbox"> Open recordings on the server when you are logged in</label>
-    <p class="hint">When a recording stops and you are logged in to the Upload URL's server, it is uploaded (page title
-      as the title, no notes) and the server's replay page opens, with the system logs, traces and server load. Not
-      logged in: it replays here, and you can upload it later. Saved as soon as you tick or untick it.</p>
+    <p class="hint">When a recording stops and you are logged in to the server it was recorded on, it is uploaded (page
+      title as the title, no notes) and the server's replay page opens, with the system logs, traces and server load.
+      Not logged in, or no server: it replays here, and you can upload it later. Saved as soon as you tick or untick it.</p>
   </section>
 
   <section>
@@ -60,7 +74,7 @@
         <option value="1.75">175%</option>
         <option value="2">200%</option>
       </select>
-    <p class="hint">For all BlackBox pages in the extension and on the Upload URL's server. Downloaded HTML files and the
+    <p class="hint">For all BlackBox pages in the extension and on every server's BlackBox pages. Downloaded HTML files and the
       standalone viewer have their own Text size picker.</p>
   </section>
 
@@ -71,7 +85,7 @@
       <option value="light">Light</option>
       <option value="dark">Dark</option>
     </select>
-    <p class="hint">For all BlackBox pages in the extension and on the Upload URL's server. Downloaded HTML files and the
+    <p class="hint">For all BlackBox pages in the extension and on every server's BlackBox pages. Downloaded HTML files and the
       standalone viewer have their own Theme picker.</p>
   </section>
   <script src="server.js"></script>

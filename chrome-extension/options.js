@@ -1,12 +1,5 @@
 const $ = (id) => document.getElementById(id);
-
-let settings = { uploadUrl: '', viewUrl: '' };
-Server.getSettings().then((saved) => {
-  settings = saved;
-  $('url').value = saved.uploadUrl;
-  $('viewUrl').value = saved.viewUrl;
-  if (saved.uploadUrl) check(saved.uploadUrl);
-});
+const pick = new URLSearchParams(location.search).get('site');
 
 chrome.storage.local.get(['theme', 'openOnServer', 'textSize']).then(({ theme, openOnServer, textSize }) => {
   $('theme').value = theme || '';
@@ -16,60 +9,173 @@ chrome.storage.local.get(['theme', 'openOnServer', 'textSize']).then(({ theme, o
 $('theme').onchange = () => chrome.storage.local.set({ theme: $('theme').value });
 $('textSize').onchange = () => chrome.storage.local.set({ textSize: $('textSize').value });
 $('openOnServer').onchange = () => chrome.storage.local.set({ openOnServer: $('openOnServer').checked });
+$('addUrl').onkeydown = (e) => { if (e.key === 'Enter') $('add').click(); };
 
-for (const id of ['url', 'viewUrl']) $(id).onkeydown = (e) => { if (e.key === 'Enter') $('save').click(); };
-
-$('save').onclick = () => {
-  let next;
+// The access request runs first in the click: it needs the user gesture
+$('add').onclick = () => {
+  let url;
   try {
-    next = {
-      uploadUrl: $('url').value.trim() ? Server.normalize($('url').value) : '',
-      viewUrl: optionalUrl($('viewUrl').value, 'Recording page URL'),
-    };
-    if (next.viewUrl && !next.viewUrl.includes('{id}')) throw new Error('The Recording page URL needs {id} where the recording id goes.');
+    url = Server.normalize($('addUrl').value);
   } catch (e) {
     show('error', e.message);
     return;
   }
-  if (!next.uploadUrl) {
-    chrome.storage.local.set(next).then(() => { settings = next; show('', ''); });
-    return;
-  }
-  Server.requestPermission(next.uploadUrl).then(async (granted) => {
-    if (!granted) {
-      show('error', 'BlackBox needs access to ' + new URL(next.uploadUrl).origin + ' to upload there.');
+  const origin = new URL(url).origin;
+  const hadAccess = Server.hasPermission(origin);
+  const asked = chrome.permissions.request({ origins: [origin + '/*'] });
+  (async () => {
+    const before = await hadAccess;
+    if (!(await asked)) {
+      show('error', `BlackBox needs access to ${origin} to look for its server.`);
       return;
     }
-    $('url').value = next.uploadUrl;
-    await chrome.storage.local.set(next);
-    settings = next;
-    check(next.uploadUrl);
-  }, (e) => show('error', e.message));
+    show('', `Looking for a BlackBox server on ${origin}…`);
+    const found = await Server.discover(url, { fresh: true });
+    if (found.status !== 'found') {
+      if (!before) await chrome.permissions.remove({ origins: [origin + '/*'] }).catch(() => {});
+      show('error', `No BlackBox server found on ${origin}.` + (before ? ' Set its path below if it has one.' : ''));
+      await render();
+      return;
+    }
+    $('addUrl').value = '';
+    show('ok', `Found ${found.endpoint}.` + (found.extensionAllowed ? '' : ' It does not accept this extension: ask its admin.'));
+    await render();
+  })().catch((e) => show('error', e.message));
 };
 
-function optionalUrl(value, name) {
-  value = value.trim();
-  if (!value) return '';
-  if (!/^https?:\/\/[^/\s]+/.test(value)) throw new Error(`The ${name} must start with http:// or https://`);
-  return value;
+async function render() {
+  const origins = (await Server.allowedOrigins()).sort();
+  const { sites = {}, found = {} } = await chrome.storage.local.get(['sites', 'found']);
+  $('sitesEmpty').hidden = origins.length > 0;
+  $('sites').replaceChildren(...origins.map((o) => siteBox(o, sites[o] || {}, found)));
+  if (pick) {
+    const box = [...$('sites').children].find((b) => b.dataset.origin === pick);
+    if (box) {
+      box.classList.add('pick');
+      box.scrollIntoView({ block: 'center' });
+    } else if (!$('addUrl').value && Server.webOrigin(pick) === pick) {
+      $('addUrl').value = pick + '/';
+    }
+  }
 }
 
-async function check(base) {
-  if (!(await Server.hasPermission(base))) {
-    show('error', 'Click Save to give BlackBox access to ' + new URL(base).origin + '.');
-    return;
-  }
-  show('', '');
-  try {
-    const me = await Server.me(base);
-    if (!me.canUpload) show('error', `Logged in as ${me.user.name}, but you are not allowed to upload. Ask the server's admin.`);
-  } catch (e) {
-    if (e.status === 401) show('', '');
-    else show('error', e.message);
-  }
+function siteBox(origin, site, found) {
+  const box = el('div', 'site');
+  box.dataset.origin = origin;
+  box.append(el('h3', '', origin));
+  const known = Object.entries(found).filter(([k, f]) => k.startsWith(origin + '|') && f.endpoint).map(([, f]) => `${f.endpoint} (${source(f.source)})`);
+  const info = el('div', 'found', known.length ? 'Found: ' + [...new Set(known)].join(', ') : 'Not checked yet, or no server found.');
+  box.append(info);
+
+  const overrideId = 'ov-' + origin;
+  const pageId = 'pg-' + origin;
+  const ov = input(overrideId, site.override || '', '/api/recordings');
+  const pg = input(pageId, site.pageUrl || '', origin + '/view?id={id}');
+  box.append(label(overrideId, 'Path override ', '(optional)'), ov,
+    el('p', 'hint', 'For a server whose BlackBox endpoint is not at <context>/api/blackbox and has no /.well-known/blackbox. A path on this site only.'),
+    label(pageId, 'Recording page URL ', '(optional)'), pg,
+    el('p', 'hint', 'Opened by Open uploaded; {id} is replaced with the recording\'s id. Empty: the link the server sends.'));
+
+  const status = el('div', '');
+  const save = button('Save', () => run(status, async () => {
+    const override = ov.value.trim();
+    if (override && !Server.endpointFrom(origin, override)) throw new Error('The path override must be a path on this site, like /api/recordings.');
+    const pageUrl = pg.value.trim();
+    if (pageUrl && (!/^https?:\/\/[^/\s]+/.test(pageUrl) || !pageUrl.includes('{id}'))) {
+      throw new Error('The Recording page URL must start with http:// or https:// and contain {id}.');
+    }
+    await Server.setSite(origin, { override, pageUrl });
+    await clearFound(origin);
+    status.className = 'ok';
+    status.textContent = 'Saved.';
+  }));
+  const check = button('Check', () => run(status, async () => {
+    status.className = '';
+    status.textContent = 'Checking…';
+    const f = await Server.discover(origin + '/', { fresh: true });
+    if (f.status !== 'found') {
+      status.className = 'error';
+      status.textContent = 'No BlackBox server found from the site\'s root. Open the popup on one of its pages, or set the path override.';
+      await render();
+      return;
+    }
+    let who = '';
+    try {
+      const me = await Server.me(f.endpoint);
+      who = ` Logged in as ${me.user.name}` + (me.canUpload ? '.' : ', not allowed to upload.');
+    } catch (e) {
+      who = e.status === 401 ? ' Not logged in.' : ' ' + e.message;
+    }
+    await render();
+    const now = [...$('sites').children].find((b) => b.dataset.origin === origin)?.querySelector('[data-status]');
+    if (now) {
+      now.className = 'ok';
+      now.textContent = `Found ${f.endpoint}.` + who + (f.extensionAllowed ? '' : ' It does not accept this extension.');
+    }
+  }), true);
+  const remove = button('Remove', () => run(status, async () => {
+    await chrome.permissions.remove({ origins: [origin + '/*'] });
+    await Server.forgetSite(origin);
+    await render();
+  }), true);
+  status.dataset.status = '';
+  const actions = el('div', 'actions');
+  actions.append(save, check, remove);
+  box.append(actions, status);
+  return box;
+}
+
+async function clearFound(origin) {
+  const { found = {} } = await chrome.storage.local.get('found');
+  for (const k of Object.keys(found)) if (k.startsWith(origin + '|')) delete found[k];
+  await chrome.storage.local.set({ found });
+}
+
+function source(s) {
+  return s === 'override' ? 'path override' : s === 'well-known' ? '/.well-known/blackbox' : 'Joget';
+}
+
+function run(status, fn) {
+  Promise.resolve().then(fn).catch((e) => {
+    status.className = 'error';
+    status.textContent = e.message;
+  });
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+
+function input(id, value, placeholder) {
+  const i = document.createElement('input');
+  i.id = id;
+  i.value = value;
+  i.placeholder = placeholder;
+  i.spellcheck = false;
+  return i;
+}
+
+function label(forId, text, optional) {
+  const l = el('label', '', text);
+  l.htmlFor = forId;
+  if (optional) l.append(el('span', 'optional', optional));
+  return l;
+}
+
+function button(text, onClick, plain) {
+  const b = el('button', plain ? 'plain' : '', text);
+  b.onclick = onClick;
+  return b;
 }
 
 function show(cls, text) {
   $('status').className = cls;
   $('status').textContent = text;
 }
+
+Server.migrate().catch(() => {}).then(render);
+chrome.permissions.onAdded.addListener(() => render());
+chrome.permissions.onRemoved.addListener(() => render());
