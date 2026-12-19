@@ -18,6 +18,7 @@ is saved until **Submit**.
 | Storage per user (MB) | 10240 | Every user, admins too. 0 = no limit; see [Limits](limits.md#limits) |
 | Max recordings in progress per user | 3 | Every user, admins too. 0 = no limit |
 | Max recordings started per user per minute | 10 | Every user, admins too; per node. 0 = no limit |
+| Log slow recording starts | Yes | A start that takes 5 s or more logs one warning with the time it took, and (at most once a minute) the request's stack at 5 s, so the log shows what the server was waiting on |
 | Max total size of a ZIP import (MB) | empty = 3 × Max file size | All files unpacked together. 0 = no limit |
 | Max files in a ZIP import | 5000 | Empty = 5000. 0 = no limit |
 | Allow recording browser secrets unmasked | No | Off: every recording has credentials masked; see [Credentials in recordings](security.md#credentials-in-recordings). Popup: **Record browser secrets unmasked** |
