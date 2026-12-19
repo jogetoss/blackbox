@@ -32,6 +32,9 @@ let lastSavedAt = 0;
 let videoBytes = 0;
 let serverNote = '';
 
+let stopping = null;
+let startDone = Promise.resolve();
+
 const WARN_BEFORE = 2 * 60 * 1000;
 const DEFAULT_LIMIT = 30 * 60 * 1000;
 let limitAt = 0;
@@ -138,17 +141,34 @@ async function pickAndStart() {
       micError ? `No microphone: ${micError}` : '',
     ].filter(Boolean).join('; ') || undefined,
   };
-  const res = await chrome.runtime.sendMessage({ target: 'background', type: 'source-picked', startedAt });
-  if (res?.error) throw new Error(res.error);
-  meta.tab = { url: res.url, title: res.title };
-  meta.serverCapture = res.serverCapture;
-  meta.options = Quick.options(await Quick.get());
-  maskOn = Mask.on((await chrome.storage.local.get('quickOffer')).quickOffer, await Quick.get());
-  meta.credentialsMasked = maskOn;
-  meta.userAgent = navigator.userAgent;
-  recId = recordingId(startedAt);
-  lastSavedAt = startedAt;
-  await idbPartialPut(recId + ':meta', { ...meta, lastSavedAt });
+  let markStarted;
+  startDone = new Promise((resolve) => { markStarted = resolve; });
+  let res;
+  try {
+    $('status').textContent = 'Starting: connecting to the tab and the server…';
+    try {
+      res = await chrome.runtime.sendMessage({ target: 'background', type: 'source-picked', startedAt });
+      if (res?.error) throw new Error(res.error);
+    } catch (e) {
+      if (!stopping) throw e;
+      const tab = await chrome.tabs.get(tabId).catch(() => ({}));
+      res = { url: tab.url, title: tab.title };
+    }
+    meta.tab = { url: res.url, title: res.title };
+    meta.serverCapture = stopping
+      ? { status: 'off', message: 'Stopped before the server capture had started.' }
+      : res.serverCapture;
+    meta.options = Quick.options(await Quick.get());
+    maskOn = Mask.on((await chrome.storage.local.get('quickOffer')).quickOffer, await Quick.get());
+    meta.credentialsMasked = maskOn;
+    meta.userAgent = navigator.userAgent;
+    recId = recordingId(startedAt);
+    lastSavedAt = startedAt;
+    await idbPartialPut(recId + ':meta', { ...meta, lastSavedAt });
+  } finally {
+    markStarted();
+  }
+  if (stopping) return;
   saveTimer = setInterval(() => { saving = saving.then(savePart).catch((e) => console.warn('Could not save progress:', e)); }, SAVE_EVERY);
   if (meta.serverCapture?.status === 'on' && meta.serverCapture.pingMs > 0) pingTimer = setInterval(ping, meta.serverCapture.pingMs);
 
@@ -256,7 +276,10 @@ function stopInputs() {
 }
 
 async function stopAndSave(reason) {
-  if (!meta) return null;
+  if (!meta || stopping) return null;
+  stopping = reason;
+  await startDone;
+  if (!meta || !recId) return null;
   clearInterval(timer);
   $('limit').hidden = true;
   document.title = TITLE;

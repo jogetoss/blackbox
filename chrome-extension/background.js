@@ -117,9 +117,12 @@ async function sourcePicked(startedAt) {
   }
   const serverCapture = await startServerCapture(tabId);
   const now = await getState();
-  if (now?.startedAt === startedAt) await setState({ ...now, serverCapture });
-  else if (serverCapture.id) await stopServerCapture(serverCapture);
-  await showRecordingBadge(serverCapture);
+  if (now?.startedAt === startedAt) {
+    await setState({ ...now, serverCapture });
+    await showRecordingBadge(serverCapture);
+  } else if (serverCapture.id) {
+    await stopServerCapture(serverCapture);
+  }
   const tab = await chrome.tabs.get(tabId);
   return { url: tab.url, title: tab.title, serverCapture };
 }
