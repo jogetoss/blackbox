@@ -29,7 +29,8 @@ async function serverDataNote(rec) {
     $('serverInfo').textContent = 'Server: ' + Server.host(found.endpoint);
     $('serverInfo').title = found.endpoint;
     $('serverInfo').hidden = false;
-    return found.extensionAllowed ? '' : 'This server runs BlackBox but does not accept this extension. Ask its admin.';
+    if (!found.extensionAllowed) return 'This server runs BlackBox but does not accept this extension. Ask its admin.';
+    return Server.plainHttpNote(found.origin);
   }
   if (found.status === 'no-access') {
     showAddSite(found.origin);

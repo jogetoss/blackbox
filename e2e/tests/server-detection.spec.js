@@ -25,6 +25,10 @@ test('an endpoint is a path on the site itself', () => {
     expect(Server.endpointFrom('https://a.com', bad), String(bad)).toBeNull();
   }
   expect(Server.endpointFrom('https://a.com/x', '/y'), 'origin with a path').toBeNull();
+  expect(Server.webOrigin('http://*/x'), 'no wildcard site').toBeNull();
+  expect(() => Server.normalize('http://*/x')).toThrow('without *');
+  expect(Server.plainHttpNote('http://acme.com')).toContain('plain http');
+  expect(Server.plainHttpNote('http://j8214.local:4128')).toBe('');
   expect(Server.recordingEndpoint({ recording: { serverCapture: { endpoint: 'javascript:alert(1)' } } })).toBeNull();
   expect(Server.recordingEndpoint({ recording: { serverCapture: { status: 'on', uploadUrl: JOGET_ENDPOINT } } })).toBe(JOGET_ENDPOINT);
 });
@@ -68,6 +72,32 @@ test.describe('with a stub backend', () => {
     expect(await discover(stub.other + '/page'), 'no access: nothing sent').toEqual({ status: 'no-access', origin: stub.other });
     expect(stub.requests.some((r) => r.path === '/page' && r.origin)).toBe(false);
     expect(await discover('chrome://extensions')).toEqual({ status: 'not-web' });
+  });
+
+  test('a file in the linked folder uploads only where the extension noted it; a redirect is refused', async ({ context, extensionId }) => {
+    const p = await page(context, extensionId);
+    const own = stub.origin + '/custom/recordings';
+    const r = await p.evaluate(async ({ own, joget }) => {
+      const named = { recording: { startedAt: new Date().toISOString(), serverCapture: { status: 'on', endpoint: own + '-named-in-file' } } };
+      await chrome.storage.local.set({ legacyUploadUrl: joget, migratedAt: Date.now() + 60000 });
+      const out = [
+        await Server.uploadTarget({ kind: 'disk', id: 'a' }, named),
+        await Server.uploadTarget({ kind: 'disk', id: 'b', recordedOn: { endpoint: null } }, named),
+        await Server.uploadTarget({ kind: 'disk', id: 'c', recordedOn: { endpoint: own } }, named),
+      ];
+      await chrome.storage.local.remove(['legacyUploadUrl', 'migratedAt']);
+      out.push(await Server.uploadTarget({ kind: 'disk', id: 'd' }, named));
+      let redirected;
+      try {
+        await Server.me(own.replace('/custom/recordings', '/bad/redirect'));
+      } catch (e) {
+        redirected = e.message;
+      }
+      return { out, redirected };
+    }, { own, joget: JOGET_ENDPOINT });
+    // No note: only the pre-detection Upload URL (as before detection), never the file's own endpoint
+    expect(r.out).toEqual([JOGET_ENDPOINT, null, own, null]);
+    expect(r.redirected).toContain('redirected the request elsewhere');
   });
 
   test('a well-known endpoint on another site is ignored', async ({ context, extensionId }) => {

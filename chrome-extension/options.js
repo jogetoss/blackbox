@@ -66,6 +66,8 @@ function siteBox(origin, site, found) {
   const known = Object.entries(found).filter(([k, f]) => k.startsWith(origin + '|') && f.endpoint).map(([, f]) => `${f.endpoint} (${source(f.source)})`);
   const info = el('div', 'found', known.length ? 'Found: ' + [...new Set(known)].join(', ') : 'Not checked yet, or no server found.');
   box.append(info);
+  const plain = Server.plainHttpNote(origin);
+  if (plain) box.append(el('div', 'error', plain));
 
   const overrideId = 'ov-' + origin;
   const pageId = 'pg-' + origin;

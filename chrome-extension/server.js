@@ -13,6 +13,20 @@ const Server = {
     return pageUrl ? pageUrl.split('{id}').join(encodeURIComponent(id)) : serverUrl || '';
   },
 
+  // Plain http to a host outside the local network: logins and recordings cross it unencrypted
+  plainHttpNote(origin) {
+    let u;
+    try {
+      u = new URL(origin);
+    } catch (e) {
+      return '';
+    }
+    const h = u.hostname.replace(/^\[|\]$/g, '');
+    const local = !h.includes('.') && !h.includes(':') || /\.(local|localhost|internal|lan)$/.test(h) || h === '::1'
+      || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || /^f[cd]/i.test(h) && h.includes(':');
+    return u.protocol === 'http:' && !local ? `${u.host} uses plain http: your login and recordings cross the network unencrypted. Use its https:// address if it has one.` : '';
+  },
+
   host(endpoint) {
     try {
       return new URL(endpoint).host;
@@ -24,7 +38,7 @@ const Server = {
   webOrigin(url) {
     try {
       const u = new URL(url);
-      return /^https?:$/.test(u.protocol) ? u.origin : null;
+      return /^https?:$/.test(u.protocol) && !u.hostname.includes('*') ? u.origin : null;
     } catch (e) {
       return null;
     }
@@ -65,14 +79,25 @@ const Server = {
     return Server.contextFromUrl(tabUrl) !== null;
   },
 
+  // Reads at most PROBE_MAX_BYTES, also from a reply without Content-Length
   async readSmallJson(res) {
     if (!/^application\/json\b/i.test(res.headers.get('content-type') || '')) return null;
-    const len = Number(res.headers.get('content-length'));
-    if (len > Server.PROBE_MAX_BYTES) return null;
-    const text = await res.text();
-    if (text.length > Server.PROBE_MAX_BYTES) return null;
+    if (Number(res.headers.get('content-length')) > Server.PROBE_MAX_BYTES || !res.body) return null;
+    const reader = res.body.getReader();
+    const parts = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > Server.PROBE_MAX_BYTES) {
+        reader.cancel().catch(() => {});
+        return null;
+      }
+      parts.push(value);
+    }
     try {
-      return JSON.parse(text);
+      return JSON.parse(new TextDecoder().decode(await new Blob(parts).arrayBuffer()));
     } catch (e) {
       return null;
     }
@@ -192,17 +217,26 @@ const Server = {
   // The server a recording was made with; an older recording (before detection) may carry only its capture URL
   recordingEndpoint(report) {
     const c = report?.recording?.serverCapture || report?.recording?.systemLog;
-    const e = c?.endpoint || c?.uploadUrl;
+    return Server.validEndpoint(c?.endpoint || c?.uploadUrl);
+  },
+
+  validEndpoint(e) {
     if (typeof e !== 'string') return null;
     const origin = Server.webOrigin(e);
     return origin && Server.endpointFrom(origin, new URL(e).pathname) === e ? e : null;
   },
 
   // Where a local recording may be uploaded: its own server only. Imported recordings stay local.
+  // A file in the linked folder can come from anywhere: its server is the one noted when the extension moved it there
+  // (row.recordedOn, from IndexedDB meta "server:<id>"), never one named in its session.json.
   async uploadTarget(row, report) {
     if (!row || row.imported || row.kind === 'history' || row.kind === 'server') return null;
-    const own = Server.recordingEndpoint(report);
-    if (own) return own;
+    if (row.kind === 'disk') {
+      if (row.recordedOn) return Server.validEndpoint(row.recordedOn.endpoint);
+    } else {
+      const own = Server.recordingEndpoint(report);
+      if (own) return own;
+    }
     const { legacyUploadUrl, migratedAt } = await chrome.storage.local.get(['legacyUploadUrl', 'migratedAt']);
     const started = Date.parse(report?.recording?.startedAt);
     return legacyUploadUrl && started && migratedAt && started < migratedAt ? legacyUploadUrl : null;
@@ -241,6 +275,7 @@ const Server = {
       throw new Error('Enter a URL like https://example.com/jw/web/console/home');
     }
     if (!/^https?:$/.test(u.protocol)) throw new Error('The address must start with http:// or https://');
+    if (u.hostname.includes('*')) throw new Error('Enter the address of one site, without *.');
     return (u.origin + u.pathname).replace(/\/+$/, '');
   },
 
@@ -279,6 +314,12 @@ const Server = {
       if (contentType) xhr.setRequestHeader('Content-Type', contentType);
       if (onProgress) xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded, e.total); };
       xhr.onload = () => {
+        // XHR follows redirects: a reply from another address is not the server's answer
+        if (xhr.responseURL && new URL(xhr.responseURL).origin + new URL(xhr.responseURL).pathname !== endpoint) {
+          const err = new Error(`${new URL(endpoint).origin} redirected the request elsewhere: not uploaded there. Check the site in Settings.`);
+          err.status = 0;
+          return reject(err);
+        }
         let res = null;
         try { res = JSON.parse(xhr.responseText); } catch (e) { }
         if (xhr.status >= 200 && xhr.status < 300 && res) return resolve(res);

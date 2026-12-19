@@ -185,7 +185,9 @@
     if (!parts.has('session.json')) throw new Error(`${file.name} has no session.json: it is not a BlackBox recording ZIP.`);
     const report = JSON.parse(await parts.get('session.json').text());
     if (!Array.isArray(report.console) || !Array.isArray(report.network)) throw new Error('This is not a BlackBox session.json.');
-    for (const key of ['serverCapture', 'systemLog']) delete report.recording?.[key]?.id;
+    for (const key of ['serverCapture', 'systemLog']) {
+      for (const field of ['id', 'endpoint', 'uploadUrl']) delete report.recording?.[key]?.[field];
+    }
     const started = Date.parse(report.recording?.startedAt);
     const id = started ? recordingId(started) : safeId(file.name.replace(/\.zip$/i, ''));
     if (await idbGet(id)) throw new Error('This recording is already in the extension.');

@@ -20,7 +20,9 @@ const Store = (() => {
     const disk = [];
     for (const d of state.diskItems) {
       if (savedIds.has(d.id)) continue;
-      disk.push({ ...d, kind: 'disk', uploaded: await idbMetaGet('uploaded:' + d.id), onDisk: true });
+      const row = { ...d, kind: 'disk', uploaded: await idbMetaGet('uploaded:' + d.id), recordedOn: await idbMetaGet('server:' + d.id), onDisk: true };
+      row.server = await Server.uploadTarget(row, { recording: { startedAt: d.startedAt } });
+      disk.push(row);
     }
     const local = new Set([...saved, ...disk].map((r) => r.id));
     const history = (await idbHistoryList()).filter((h) => !local.has(h.id)).map((h) => ({ ...h, kind: 'history', onDisk: false }));

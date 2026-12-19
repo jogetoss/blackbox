@@ -282,7 +282,7 @@ async function stopServerCapture(capture) {
 }
 
 function postAction(uploadUrl, action, id, params, headers = {}) {
-  return fetch(uploadUrl + '?' + new URLSearchParams({ action, id, ...params }), { method: 'POST', credentials: 'include', headers });
+  return fetch(uploadUrl + '?' + new URLSearchParams({ action, id, ...params }), { method: 'POST', credentials: 'include', headers, redirect: 'error' });
 }
 
 async function stop(reason) {
