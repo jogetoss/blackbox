@@ -98,33 +98,99 @@ async function start(tabId, mode = 'window', streamId) {
   return getState();
 }
 
-async function sourcePicked(startedAt) {
+const ATTACH_WAIT_MS = 10000;
+const MAX_EARLY_EVENTS = 5000;
+let earlyEvents = [];
+
+// Startup, step 1: attach the debugger (fails after ATTACH_WAIT_MS: no recording)
+async function attach() {
   const rec = await getState();
   if (!rec) throw new Error('Recording was cancelled.');
   const { tabId } = rec;
   resourceTypes.clear();
-  await setState({ ...rec, startedAt });
-  try {
+  earlyEvents = [];
+  const t0 = Date.now();
+  const attaching = (async () => {
     await chrome.debugger.attach({ tabId }, '1.3');
     await cdp(tabId, 'Network.enable', { maxPostDataSize: 64 * 1024 });
     await cdp(tabId, 'Runtime.enable');
     await cdp(tabId, 'Log.enable');
     await cdp(tabId, 'Page.enable');
+  })();
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer in ${ATTACH_WAIT_MS / 1000} s`)), ATTACH_WAIT_MS);
+  });
+  try {
+    await Promise.race([attaching, late]);
   } catch (e) {
-    await setState(null);
+    attaching.then(() => chrome.debugger.detach({ tabId }), () => {}).catch(() => {});
+    const now = await getState();
+    if (now?.windowId === rec.windowId) await setState(null);
     await chrome.debugger.detach({ tabId }).catch(() => {});
-    throw new Error('Could not attach the debugger: ' + e.message);
+    throw new Error('Could not attach to the tab: ' + e.message);
+  } finally {
+    clearTimeout(timer);
   }
-  const serverCapture = await startServerCapture(tabId);
+  const debuggerAttachMs = Date.now() - t0;
   const now = await getState();
-  if (now?.startedAt === startedAt) {
-    await setState({ ...now, serverCapture });
-    await showRecordingBadge(serverCapture);
-  } else if (serverCapture.id) {
-    await stopServerCapture(serverCapture);
+  if (now?.windowId !== rec.windowId) {
+    await chrome.debugger.detach({ tabId }).catch(() => {});
+    throw new Error('Recording was cancelled.');
   }
-  const tab = await chrome.tabs.get(tabId);
-  return { url: tab.url, title: tab.title, serverCapture };
+  await setState({ ...now, attached: true });
+  return { debuggerAttachMs };
+}
+
+// Startup, step 2: the server capture. An answer that comes after a cancel or a skip is stopped on the server.
+async function serverStart() {
+  const rec = await getState();
+  if (!rec?.attached) throw new Error('Recording was cancelled.');
+  const t0 = Date.now();
+  const serverCapture = await startServerCapture(rec.tabId);
+  const serverStartMs = Date.now() - t0;
+  const now = await getState();
+  if (now?.windowId !== rec.windowId || now.serverSkipped) {
+    if (!now || now.windowId === rec.windowId) await stopTagging();
+    if (serverCapture.id) await postAction(serverCapture.uploadUrl, 'recording-stop', serverCapture.id, {}, secretHeaders(serverCapture)).catch(() => {});
+    if (now?.windowId !== rec.windowId) throw new Error('Recording was cancelled.');
+    return { discarded: true, serverStartMs };
+  }
+  const { startMs, ...kept } = serverCapture;
+  await setState({ ...now, serverCapture: kept });
+  return { serverCapture: kept, serverStartMs, serverHandledMs: startMs };
+}
+
+// The user chose Record without server data while the server was slow
+async function serverSkip(waitedMs) {
+  const rec = await getState();
+  if (!rec) throw new Error('Recording was cancelled.');
+  if (rec.serverCapture) return { serverCapture: rec.serverCapture, answered: true };
+  const serverCapture = { status: 'off', skipped: true,
+    message: `Skipped: the server did not answer in ${Math.round(waitedMs / 1000)} s (you chose Record without server data)` };
+  await setState({ ...rec, serverSkipped: true, serverCapture });
+  return { serverCapture };
+}
+
+// Startup done: the recorder has started recording
+async function recordingStarted(startedAt) {
+  const rec = await getState();
+  if (!rec?.attached || !rec.serverCapture) throw new Error('Recording was cancelled.');
+  await setState({ ...rec, startedAt });
+  const early = earlyEvents;
+  earlyEvents = [];
+  for (const e of early) {
+    toRecorder({ type: 'cdp', method: e.method, params: e.params, t: Math.max(0, e.at - startedAt), body: e.body }).catch(() => {});
+  }
+  await showRecordingBadge(rec.serverCapture);
+  const tab = await chrome.tabs.get(rec.tabId);
+  return { url: tab.url, title: tab.title };
+}
+
+// A start that never reached recording: detach and stop what it opened
+async function cancelStart(rec) {
+  if (rec.attached) await chrome.debugger.detach({ tabId: rec.tabId }).catch(() => {});
+  await stopServerCapture(rec.serverCapture);
 }
 
 async function showRecordingBadge(capture) {
@@ -155,6 +221,7 @@ async function startServerCapture(tabId) {
   let maxSizeMb;
   let maxRecordingMs;
   let captureSecret;
+  let startMs;
   const armed = await getArmed();
   const token = armed && armed.uploadUrl === uploadUrl ? armed.token : null;
   if (token) await chrome.storage.session.remove(ARM_KEY);
@@ -166,10 +233,11 @@ async function startServerCapture(tabId) {
     slowMs = (body?.serverCapture || body?.systemLog)?.slowThresholdMs;
     ({ pingMs, lostMs, maxRecordingMs, maxSizeMb } = body?.serverCapture || {});
     captureSecret = body?.captureSecret;
+    startMs = body?.startMs;
     if (!res.ok) {
       const message = res.status === 401 ? (token ? body?.error?.message || 'The prepared recording expired.' : `Not logged in to ${origin}.`)
         : body?.error?.message || `HTTP ${res.status}`;
-      return { status: 'off', server: origin, message, maxRecordingMs };
+      return { status: 'off', server: origin, message, maxRecordingMs, startMs };
     }
   } catch (e) {
     return { status: 'off', server: origin, message: e instanceof TypeError ? `Could not reach ${origin}` : e.message };
@@ -183,7 +251,7 @@ async function startServerCapture(tabId) {
       condition: { tabIds: [tabId, chrome.tabs.TAB_ID_NONE], urlFilter: '|' + origin + '/', resourceTypes: ALL_RESOURCE_TYPES },
     }],
   });
-  return { status: 'on', id, server: origin, uploadUrl, slowMs, pingMs, lostMs, maxRecordingMs, maxSizeMb,
+  return { status: 'on', id, server: origin, uploadUrl, slowMs, pingMs, lostMs, maxRecordingMs, maxSizeMb, startMs,
     ...(captureSecret ? { captureSecret, armed: true } : {}) };
 }
 
@@ -208,7 +276,9 @@ async function stop(reason) {
   await setState(null);
   await clearBadge();
   if (!rec.startedAt) {
-    await chrome.windows.remove(rec.windowId).catch(() => {});
+    await cancelStart(rec);
+    if (reason === 'user') await chrome.windows.remove(rec.windowId).catch(() => {});
+    else await toRecorder({ type: 'cancelled', reason }).catch(() => {});
     return null;
   }
   await chrome.debugger.detach({ tabId: rec.tabId }).catch(() => {});
@@ -239,7 +309,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const handlers = {
     'get-state': () => getState(),
     'start': () => start(msg.tabId, msg.mode, msg.streamId),
-    'source-picked': () => sourcePicked(msg.startedAt),
+    'attach': () => attach(),
+    'server-start': () => serverStart(),
+    'server-skip': () => serverSkip(msg.waitedMs || 0),
+    'recording-started': () => recordingStarted(msg.startedAt),
     'stop': () => stop(msg.reason || 'user'),
     'arm': () => arm(),
     'disarm': () => disarm(),
@@ -253,9 +326,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 chrome.debugger.onEvent.addListener(async (source, method, params) => {
   if (!FORWARDED_EVENTS.has(method)) return;
+  const at = Date.now();
   const rec = await getState();
-  if (!rec?.startedAt || source.tabId !== rec.tabId) return;
-  const t = Date.now() - rec.startedAt;
+  if (!rec?.attached || source.tabId !== rec.tabId) return;
 
   if (method === 'Network.responseReceived') resourceTypes.set(params.requestId, params.type);
 
@@ -266,7 +339,12 @@ chrome.debugger.onEvent.addListener(async (source, method, params) => {
     if (!type || BODY_TYPES.has(type)) body = await readBody(rec.tabId, params.requestId);
   }
 
-  toRecorder({ type: 'cdp', method, params, t, body }).catch(() => {});
+  const now = await getState();
+  if (!now?.startedAt) {
+    if (now?.attached && earlyEvents.length < MAX_EARLY_EVENTS) earlyEvents.push({ method, params, at, body });
+    return;
+  }
+  toRecorder({ type: 'cdp', method, params, t: Math.max(0, at - now.startedAt), body }).catch(() => {});
 });
 
 async function readBody(tabId, requestId) {
@@ -284,12 +362,12 @@ async function readBody(tabId, requestId) {
 
 chrome.debugger.onDetach.addListener(async (source, reason) => {
   const rec = await getState();
-  if (rec?.startedAt && source.tabId === rec.tabId) stop('debugger-detached: ' + reason).catch(console.error);
+  if (rec?.attached && source.tabId === rec.tabId) stop('debugger-detached: ' + reason).catch(console.error);
 });
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   const rec = await getState();
-  if (rec?.startedAt && tabId === rec.tabId) stop('tab-closed').catch(console.error);
+  if (rec && tabId === rec.tabId) stop('tab-closed').catch(console.error);
 });
 
 chrome.windows.onRemoved.addListener(async (windowId) => {
@@ -301,6 +379,8 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
     await chrome.debugger.detach({ tabId: rec.tabId }).catch(() => {});
     await stopServerCapture(rec.serverCapture);
     await recoverPartials().catch((e) => console.warn('Could not recover the recording:', e));
+  } else {
+    await cancelStart(rec);
   }
 });
 

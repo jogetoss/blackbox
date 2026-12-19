@@ -137,10 +137,15 @@ function render(rec) {
   $('quick').hidden = !!rec;
   $('start').hidden = !!rec;
   $('stop').hidden = !rec;
+  $('stop').textContent = rec && !rec.startedAt ? 'Cancel' : 'Stop & save';
   serverDataNote(rec).then((note) => { $('serverNote').replaceChildren(...linkify(note)); $('serverNote').hidden = !note; }, () => {});
   clearInterval(timer);
   if (!rec) { $('status').textContent = ''; return; }
-  if (!rec.startedAt) { $('status').textContent = rec.mode === 'tab' ? 'Starting…' : 'Pick what to record in the recorder window.'; return; }
+  if (!rec.startedAt) {
+    $('status').textContent = rec.attached ? 'Starting: waiting for the server…'
+      : rec.mode === 'tab' ? 'Starting…' : 'Pick what to record in the recorder window.';
+    return;
+  }
   const tick = () => {
     const s = Math.floor((Date.now() - rec.startedAt) / 1000);
     $('status').textContent = `Recording… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -174,11 +179,12 @@ for (const btn of document.querySelectorAll('#start button')) {
 
 $('stop').onclick = async () => {
   $('stop').disabled = true;
-  $('status').textContent = 'Saving…';
+  const starting = $('stop').textContent === 'Cancel';
+  $('status').textContent = starting ? 'Cancelling…' : 'Saving…';
   try {
     const res = await bg({ type: 'stop' });
     render(null);
-    $('status').textContent = res ? 'Saved. Upload or download it in the viewer.' : 'Nothing was recording.';
+    $('status').textContent = res ? 'Saved. Upload or download it in the viewer.' : starting ? 'Cancelled: nothing was recorded.' : 'Nothing was recording.';
   } catch (e) {
     showError(e);
   } finally {
