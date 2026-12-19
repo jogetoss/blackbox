@@ -64,7 +64,9 @@ takes the access back when no server answers. Settings can add a site from a pas
 Each recording keeps the endpoint it was made with (`recording.serverCapture.endpoint` in `session.json`) and is
 uploaded only there (`Server.uploadTarget`). A recording with none (no server found, or an older recording without
 `legacyUploadUrl`) shows **No server** and stays on this computer: Download ZIP or HTML. Imported recordings stay
-local too. A recording from before detection, which names only its server's origin, uploads to `legacyUploadUrl`
+local too, and import drops `endpoint` from the file. A recording in the linked folder can come from anywhere: its server
+is the one the extension noted when it moved it there (meta `server:<id>`), never one named in its file. Every
+credentialed call refuses a redirect. A recording from before detection, which names only its server's origin, uploads to `legacyUploadUrl`
 when it started before `migratedAt` (see "Extension storage").
 
 | Action | Method | Who | Notes |
@@ -825,7 +827,8 @@ shows the note in the popup and on the Recordings page.
 
 - `recordings`: kept recordings `{id, savedAt, video, report, uploaded, imported?, recovered?}`. Only the newest 10
   (`MAX_KEPT`) stay: saving one drops older ones; an uploaded one becomes a `history` row, one never uploaded is gone.
-- `meta`: the linked folder handle (`folder`) and upload marks for recordings on disk (`uploaded:<id>`).
+- `meta`: the linked folder handle (`folder`), and for recordings on disk the upload marks (`uploaded:<id>`) and the
+  server noted when the extension moved them there (`server:<id>` = `{endpoint}`, null for imported ones).
 - `history`: small rows (no video, no logs) of uploaded recordings whose local copy is gone.
 - `partial`: crash safety while recording: `<id>:meta`, video parts `<id>:v:<n>` and log parts `<id>:l:<n>`, cleared
   once the recording is saved in full.
