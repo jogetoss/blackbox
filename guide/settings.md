@@ -65,7 +65,7 @@ below add the other parts.
 ## Per-recording choices (popup)
 
 The popup's **Quick Settings** shows these when the settings and the user's rights allow them (the user must be
-logged in to the Upload URL's server). All start unticked; choices are remembered and kept with the recording, so
+logged in to the server of the tab the popup is open on). All start unticked; choices are remembered and kept with the recording, so
 automatic uploads use them too. The server checks every choice again.
 
 | Popup checkbox | Shown when |

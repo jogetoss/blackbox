@@ -17,7 +17,8 @@ How the extension (`chrome-extension/`) and the Joget plugin (`src/`) work insid
 
 ## Upload endpoint (API)
 
-Any server can receive recordings by implementing this at the extension's Upload URL. Requests carry the browser's
+Any server can receive recordings by implementing this at a path of its own and pointing `/.well-known/blackbox` there
+(see "Finding the server"). Requests carry the browser's
 cookies for that server (`withCredentials`), so the server sees the user's normal login; the extension never handles
 passwords. The extension's own `Origin` (`chrome-extension://…`) is on every POST; web pages can't send that, so a
 server can accept it in place of a CSRF token.
@@ -29,14 +30,42 @@ server can accept it in place of a CSRF token.
 | `POST ?action=video&id=<id>` | `recording.webm` (`video/webm`) | any JSON object |
 
 Errors: an HTTP error status with `{"error":{"message":"…"}}` (the plugin adds `"code"`, the status as a string);
-**401** means "not logged in". `url` may be a path; it is resolved against the Upload URL, and kept only when it is http(s) on the
-Upload URL's own host and port (`Server.resolve`; otherwise no link). The Recording page URL
+**401** means "not logged in". `url` may be a path; it is resolved against the endpoint, and kept only when it is http(s) on the
+endpoint's own host and port (`Server.resolve`; otherwise no link). The site's Recording page URL
 setting, when set, takes priority over `url`.
 
 The plugin serves this at `<context>/api/blackbox`. All its actions need a login (401 without one), except `hello` and the
 one-time token and secret requests under "Armed start". It takes only GET and POST: any other method (HEAD, OPTIONS, PUT, …) gets 405
 with `Allow: GET, POST` from `BlackBoxApiFilter`, before login is checked. An unknown action,
 or a known one with the wrong method, gets 400 "Unknown action". Who may do what: see "Permissions".
+
+## Finding the server
+
+The extension has no server setting: the server follows the tab (`Server.discover(tabUrl)` in `server.js`). For a
+page it tries, in order:
+
+1. the site's **path override** (Settings, `sites[origin].override`);
+2. `GET <origin>/.well-known/blackbox`, answering `{"service":"blackbox","api":1,"endpoint":"/path"}`;
+3. the **Joget rule**: the context in the tab's path before `/web/`, `/api/` or `/plugin/`, plus `/api/blackbox`;
+   with none of those in the path, `/jw/api/blackbox` then `/api/blackbox`.
+
+Every endpoint must be a path on the tab's own origin (`Server.endpointFrom`: no `//`, query, fragment or
+backslash), and must answer `POST ?action=hello` with `{"service":"blackbox","api":1}` before it is used. The probes
+(`Server.probe`) send no cookies, refuse redirects and a response from another URL, stop after 5 s and 4 KB, and
+need a JSON content type. `hello` also answers `extensionAllowed` (the extension's Origin against **Allowed Chrome
+extension IDs**); when false, the popup says the server does not accept this extension and nothing is captured.
+
+Nothing is sent to a site BlackBox has no access to. On such a tab the popup offers **Check and add** (a Joget-looking
+address) or **Use this site's BlackBox server…**: the click asks Chrome for the site, then runs the discovery, and
+takes the access back when no server answers. Settings can add a site from a pasted page address. Results are kept in
+`found` per origin and context (10 minutes when found, 1 minute when not); a 404 or network error on
+`recording-start` drops the entry.
+
+Each recording keeps the endpoint it was made with (`recording.serverCapture.endpoint` in `session.json`) and is
+uploaded only there (`Server.uploadTarget`). A recording with none (no server found, or an older recording without
+`legacyUploadUrl`) shows **No server** and stays on this computer: Download ZIP or HTML. Imported recordings stay
+local too. A recording from before detection, which names only its server's origin, uploads to `legacyUploadUrl`
+when it started before `migratedAt` (see "Extension storage").
 
 | Action | Method | Who | Notes |
 |---|---|---|---|
@@ -201,7 +230,7 @@ Info and the app export at stop (their own sections).
    `StartWatchdog` (setting **Log slow recording starts**, on): one check on the `ServerCapture` timer at 5 s,
    cancelled when the request ends, logs the request thread's stack (at most once a minute); a start that took 5 s or
    more logs its time. The
-   extension then adds `X-BlackBox-Id: <id>` to the recorded tab's requests to the Upload URL's server
+   extension then adds `X-BlackBox-Id: <id>` to the recorded tab's requests to its server's origin
    (`declarativeNetRequest` session rule). Requests made by a service worker carry no tab id, and Joget's PWA service
    worker re-fetches almost every userview request, so those are tagged too; while recording, other tabs on the same
    server can add lines.
@@ -251,12 +280,12 @@ For recordings that start logged out. Setting `allowArmedRecordings` (off by def
    already used, expired or unknown) and works also with the setting off.
 
 `me.options.arm` is the setting and `canUpload`; the popup shows its link from it. The extension keeps the token in
-`chrome.storage.session` (`armedToken`: token, Upload URL, expiry; shared by the normal and incognito copies, so
+`chrome.storage.session` (`armedToken`: token, endpoint, expiry; shared by the normal and incognito copies, so
 the next recording in either uses it), and
-`startServerCapture` uses and removes it when the Upload URL matches (a token for another server stays), and
+`startServerCapture` uses and removes it when the tab's endpoint matches (a token for another server stays), and
 **Cancel** (`disarm`) removes it and posts `recording-disarm`. The `captureSecret` stays in the capture
 state, the recorder's meta and the crash-safety partial meta; `buildReport` copies only `status`, `id`, `server`,
-`message`, so it never reaches `session.json`.
+`endpoint`, `message`, `skipped`, so it never reaches `session.json`.
 
 ### Heartbeat
 
@@ -322,7 +351,7 @@ that is past `maxUntil + 2 min` (`LIMIT_GRACE_MS`): `stoppedAt = maxUntil`, `sto
 in the log, pings or not. The lost-browser check runs first, so a capture that also stopped pinging keeps
 `browser-lost` at its last ping.
 
-Without a capture (no Upload URL, no host access, 401, network error, an error status): `startServerCapture` in
+Without a capture (no server found, no host access, 401, network error, an error status): `startServerCapture` in
 `background.js` keeps `status: "off"` with the reason, and the recorder uses the answer's `serverCapture.maxRecordingMs`
 when there is one, else its `DEFAULT_LIMIT` of 30 minutes. There is no server backup then. A capture that never got a
 ping is never stopped as `browser-lost`; only this backup ends it (`NoHeartbeatTest`).
@@ -748,39 +777,43 @@ in its rows (activity ids resolved with `getActivityById`), kept when the proces
 
 ## Extension parts
 
-Manifest V3, Chrome 116 or later (`manifest.json`); the Upload URL's host access is an optional permission, asked
-for in Settings or on the first upload.
+Manifest V3, Chrome 116 or later (`manifest.json`); host access is an optional permission per site, asked for by
+the popup's **Check and add**, in Settings, or on an upload.
 
 | Part | Job |
 |---|---|
-| `popup.html/js` | Record the screen / a window / this tab (one row, in that order), Stop; gets the tab-capture stream id (the video for "this tab", the tab's sound for a window or the screen); Page sound and Microphone toggles; the server data note (`#serverNote`: no Upload URL, a tab on another server, or why the server isn't capturing); quick settings (from `me.options`, cached as `quickOffer`); links to Recordings and Settings |
+| `popup.html/js` | Record the screen / a window / this tab (one row, in that order), Stop; gets the tab-capture stream id (the video for "this tab", the tab's sound for a window or the screen); Page sound and Microphone toggles; the tab's server (`#serverInfo`), the offer to add the site (`#addSite`), or the server data note (`#serverNote`: no server found, not accepted, or why the server isn't capturing); quick settings (from the tab's server's `me.options`, cached per endpoint in `offers`); links to Recordings and Settings |
 | `recorder.html/js` | The recorder window (minimized while recording; asks before closing): shows the `desktopCapture` picker (window/screen) or uses the tab stream, mixes page sound and microphone into one track, records with `MediaRecorder`, saves progress every 5 s, sends `recording-ping` every `pingMs`, shows the time left and stops at `maxRecordingMs`, sends `recording-stop` with the app export's input, keeps the recording in IndexedDB (or downloads it when it can't), opens the Replay page |
 | `background.js` | Service worker: owns the recording state, opens the recorder window, attaches the debugger (Network, Runtime, Log, Page), fetches response bodies (XHR, Fetch, Document, EventSource, Other; up to 1 MB, not binary), forwards events to the recorder; starts/stops the server capture and tags the tab's requests; REC badge (orange with the reason when the server capture is off); stops on debugger detach, tab closed or recorder closed; crash recovery |
 | `viewer.html/js`, `viewer.css` | Replay UI shared by every replay page (the extension's, the plugin's, downloaded HTML, standalone): video + synced lists, timeline, request details, Features drawer |
-| `recordings.html/js` | Recordings page: kept, on-disk and upload-history rows, plus the user's own recordings on the Upload URL's server that none of those rows has uploaded (`list`, filtered to `owner`; fetched on load and on focus after a minute; open on the server, no batch actions; on 401 a "Log in" note) (100 at a time) with Browser issues; batch Upload, Download ZIP, Delete for ticked rows (Upload off when `me.canUpload` is false); Import ZIP; Link / Allow / Unlink folder; crash recovery on load |
-| `actions.js` | Upload (with its form; `uploadNow` without it, `uploadMany` for a batch), Move to folder, Download ZIP and Delete of one recording; links in messages |
-| `replay.js` | Replay page (`viewer.html?id=` or `?disk=`): loads the recording, its status bar, ⚠ Upload and the fix box, Move to folder / Download ZIP / Delete, Older / Newer; with `upload=server` it uploads and opens the server's copy |
+| `recordings.html/js` | Recordings page: kept, on-disk and upload-history rows of this browser (100 at a time) with Browser issues; batch Upload (each to its own server; rows with no server are skipped), Download ZIP, Delete for ticked rows; Import ZIP (the id from the file name is limited to `A-Za-z0-9._-`); Link / Allow / Unlink folder; crash recovery on load |
+| `actions.js` | Upload to the recording's own server (`targetFor`; with its form; `uploadNow` without it, `uploadMany` for a batch), Move to folder, Download ZIP and Delete of one recording; links in messages |
+| `replay.js` | Replay page (`viewer.html?id=` or `?disk=`): loads the recording, its status bar (No server, or Upload / ⚠ Upload), the fix box (log in, allow access, Site settings), Move to folder / Download ZIP / Delete, Older / Newer; with `upload=server` it uploads and opens the server's copy |
 | `report.js` | Builds `session.json`; turns a recording interrupted by a crash or a closed recorder into a normal one (`recovered`, stop reason "interrupted") and stops its server capture at the last save |
 | `quick.js` | Quick settings (`chrome.storage.local` `quick`): `apps`, `sample`, `mask` are the per-recording app export choices (`recording.options`, the export parameters); `allServer`, `gauges`, `traces` and `glowrootData` go to `recording-start`; `credentials` (with `me.options.credentials`) turns masking off |
-| `mask.js` | Credential masking in the recorder (`Mask.entry` on every network entry as it is created and completed, `Mask.text` on console text, `Mask.url` on navigations); on unless `Mask.on(quickOffer, quick)`. Secret words from `Secrets.java`, plus `csrf`, `xsrf`, `session id`, `otp` |
-| `store.js` | Row list (kept, on disk: newest 50, upload history), badges, loading a recording, the linked folder |
-| `server.js` | Calls the Upload endpoint with the browser's cookies; Upload URL and Recording page URL, host access, 15 s timeout on GETs |
+| `mask.js` | Credential masking in the recorder (`Mask.entry` on every network entry as it is created and completed, `Mask.text` on console text, `Mask.url` on navigations); on unless `Mask.on(offer, quick)` with the recording server's offer. Secret words from `Secrets.java`, plus `csrf`, `xsrf`, `session id`, `otp` |
+| `store.js` | Row list (kept, on disk: newest 50, upload history; each kept row's `server` from `Server.uploadTarget`), badges (No server), loading a recording, the linked folder |
+| `server.js` | Finds the tab's server (see "Finding the server"); per-site settings, offers, the recording's upload target, the one-time move of the old Upload URL; calls the endpoint with the browser's cookies, host access, 15 s timeout on GETs |
 | `zip.js` | Reads and writes recording ZIPs (no library: `CompressionStream` / `DecompressionStream`; top-level files only, no ZIP64) |
 | `idb.js` | IndexedDB (see below) |
-| `options.html/js` | Settings: Upload URL, Recording page URL, Theme, Text size, Open recordings on the server when you are logged in |
-| `theme.js`, `ui.css` | `theme.js`: Theme and Text size (as `zoom`) for every extension page, cached in `localStorage`; also the content script on the Upload URL server's `<context>/blackbox/*` pages, registered by `background.js` while BlackBox has access to that server. There it can't read `chrome.storage` (`background.js` sets `storage.local` to `TRUSTED_CONTEXTS`) and asks the background with a `display` message, again when the page comes back into view; the background and the recorder ignore every other message that doesn't come from an extension page (`sender.url`). `ui.css`: styles of the popup, Settings and recorder (the other pages use `viewer.css`) |
+| `options.html/js` | Settings: the sites BlackBox can reach (add from a page address, endpoint found and how, path override, Recording page URL, Check, Remove; `?site=<origin>` picks one), Theme, Text size, Open recordings on the server when you are logged in |
+| `theme.js`, `ui.css` | `theme.js`: Theme and Text size (as `zoom`) for every extension page, cached in `localStorage`; also the content script on every found Joget server's `<context>/blackbox/*` pages (and the migrated `legacyUploadUrl`'s), registered by `background.js` for the servers BlackBox has access to. There it can't read `chrome.storage` (`background.js` sets `storage.local` to `TRUSTED_CONTEXTS`) and asks the background with a `display` message, again when the page comes back into view; the background and the recorder ignore every other message that doesn't come from an extension page (`sender.url`). `ui.css`: styles of the popup, Settings and recorder (the other pages use `viewer.css`) |
 | `display.js` | Theme and Text size pickers in the header of the two pages without the extension (downloaded HTML, `dist/blackbox-viewer.html`), in place of `theme.js`: inlined in `<head>` so the saved choice applies before the page draws; the same values and `localStorage` keys (`bb-theme`, `bb-text-size`) as `theme.js`, shared by every file opened from disk. Copied into the plugin by the pom with `viewer.js`/`viewer.css` |
 | `build-standalone.py` | Builds `dist/blackbox-viewer.html`: `viewer.css`, `viewer.js`, `zip.js` and `display.js` inlined, without storage, server and upload code; re-run after viewer changes |
 
 ## Extension storage and messages
 
-**`chrome.storage.local`:** `uploadUrl`, `viewUrl` (Recording page URL), `theme`, `textSize`, `openOnServer` (on
-unless turned off), `recordPageAudio`, `recordMic`, `quick` (quick settings), `quickOffer` (the server's last
-`me.options`). **`chrome.storage.session`:** `rec` (`recIncognito` in incognito) = `{tabId, windowId, mode, startedAt?,
+**`chrome.storage.local`:** `sites` (per origin: `override` path, `pageUrl` = Recording page URL), `found`
+(discovery results by `<origin>|<context>`: `at`, `endpoint`, `source`, `extensionAllowed`), `offers` (each endpoint's
+last `me.options`), `theme`, `textSize`, `openOnServer` (on unless turned off), `recordPageAudio`, `recordMic`,
+`quick` (quick settings), `legacyUploadUrl` and `migratedAt`. `Server.migrate` (on start, once) moves the settings
+of extensions before detection: `uploadUrl` becomes `legacyUploadUrl` and, when not at `/api/blackbox`, the site's
+path override; `viewUrl` the site's `pageUrl`; `quickOffer` that endpoint's offer; then it removes the three keys.
+**`chrome.storage.session`:** `rec` (`recIncognito` in incognito) = `{tabId, windowId, mode, startedAt?,
 serverCapture?}`, the recording in progress (`startedAt` once a source is picked); `armedToken` (see "Armed start").
 
 **Incognito:** the manifest sets `"incognito": "split"`, so an incognito window gets its own service worker and
-extension pages with incognito's cookies: calls to the Upload URL use that window's login. The two copies can't
+extension pages with incognito's cookies: calls to a server use that window's login. The two copies can't
 message each other. IndexedDB belongs to each copy (incognito's goes when incognito closes). Shared by both copies
 (checked by `e2e/tests/incognito.spec.js`): `chrome.storage.local`, `chrome.storage.session`, the session rules and
 the toolbar badge. So the recording in progress is `rec`, or `recIncognito` in the incognito copy (`REC_KEY` in

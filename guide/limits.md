@@ -16,7 +16,7 @@
 
 - **Max recording length** (30 minutes by default): the recorder shows the time left, warns 2 minutes before, and at
   the limit stops and saves as if the user pressed stop (reason `time-limit`; apps are exported as usual). When no
-  server answers the start (no Upload URL, logged out, server down) the extension uses 30 minutes. If the browser
+  server answers the start (no server found, logged out, server down) the extension uses 30 minutes. If the browser
   doesn't stop, the server ends the capture 2 minutes after the limit, at the limit, with reason `time-limit`.
 - **Size:** video is recorded at 1.5 Mbit/s (about 340 MB for 30 minutes). At 90% of **Max file size** the recorder
   stops and saves (reason `size-limit`), so the upload doesn't fail. No size guard when no server answered the start.

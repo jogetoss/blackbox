@@ -73,8 +73,11 @@ BB_JOGET=https://localhost:4219/jw BB_CONTAINER=j912 BB_DB=jw9 npx playwright te
 
 ## How it works
 
-- `tests/fixtures.js` copies the extension to a temporary folder and adds the Joget origin to its manifest's
-  `host_permissions`, so uploads don't ask for host access (Playwright can't click Chrome's permission dialog).
+- `tests/fixtures.js` copies the extension to a temporary folder and adds the Joget origin and `http://127.0.0.1`
+  (the stub backend) to its manifest's `host_permissions`, so discovery and uploads don't ask for host access
+  (Playwright can't click Chrome's permission dialog). The extension finds the Joget endpoint from the tab's address
+  itself; the recordings the tests add name it in `serverCapture.endpoint`, as real ones do. `openPopup` loads the
+  popup with a given page as the active tab.
 - Pages call the extension's own code (`idbAddRecording`, `Store`, `Actions`) through `page.evaluate`, since a real
   recording needs Chrome's screen picker.
 - `tests/quick-settings.spec.js`: the popup's quick settings (shown as `me.options` allows, remembered), the app export
@@ -113,7 +116,7 @@ BB_JOGET=https://localhost:4219/jw BB_CONTAINER=j912 BB_DB=jw9 npx playwright te
   `meta.json` has `maxUntil`, and the recording stops itself with reason `time-limit`. Nothing is uploaded. Set the
   test override first (`{"minLimitMs":20000}`) or it runs for the full **Max recording length** (30 min).
 - `tests/time-limit-no-capture.spec.js`: without server capture the recorder still has the time limit and no size
-  guard: 30 minutes with no Upload URL, and the server's `maxRecordingMs` from an error answer that carries it (stubbed in
+  guard: 30 minutes when no server was found, and the server's `maxRecordingMs` from an error answer that carries it (stubbed in
   the service worker's `fetch`). Needs no override. Nothing is uploaded.
 - `tests/size-limit.spec.js`: the start response carries `maxSizeMb`, the recorder's bitrate is 1.5 Mbit/s, and with
   its size limit lowered to 1 byte it stops itself with reason `size-limit`. A headless blank recording delivers 0-byte
@@ -158,10 +161,18 @@ BB_JOGET=https://localhost:4219/jw BB_CONTAINER=j912 BB_DB=jw9 npx playwright te
   its Theme and Text size pickers (kept after a reload and shared with the standalone viewer), the standalone viewer (`dist/blackbox-viewer.html`) with the server ZIP and with `session.json`, Import ZIP in the
   extension, and the extension's Download ZIP imported on the server. About 6 minutes (each ZIP waits for Glowroot data).
 
-- `tests/server-recordings.spec.js`: in a fresh profile (another computer), the Recordings page lists the user's own
-  recording that was uploaded straight to the server, once, marked **Not in this browser**, with its link from the `list`
-  API's `url` and no batch actions; one uploaded from this browser shows only as upload history; logged out, a
-  "Log in to …" note links to the server's `/blackbox/` page.
+- `tests/server-recordings.spec.js`: a recording uploaded straight to the server is not listed on the Recordings page
+  (it lists this browser's recordings only); one uploaded from this browser shows as upload history, linked to the
+  server copy.
+- `tests/server-detection.spec.js`: finding the server with no settings. Unit checks of the context rule and of
+  `endpointFrom` (paths on the tab's own origin only). Against `e2e/stub-server.js`, a non-Joget backend on a free
+  local port: `hello` refuses HTML, redirects, another service or API version, over 4 KB, a non-JSON type and a slow
+  answer, and sends no cookies; discovery order (path override, `/.well-known/blackbox`, the Joget rule); a
+  well-known answer pointing at another site is ignored; nothing is sent to a site without access (`localhost`); each
+  recording uploads only to its own server, and **No server** and imported ones not at all; server capture follows
+  the tab; masking follows the recording server's offer; the popup's offer to add a site (given the tab's URL as
+  activeTab would, since automation can't click the toolbar icon); and the move of an old Upload URL. Needs `BB_JOGET`
+  for the Joget part only; uploads nothing to Joget.
 - `tests/glowroot-standalone.spec.js`: a recording (quick settings: Glowroot trace files and data on) whose tab makes
   one slow request (a datalist read while the test holds a table lock for 4 s) and one failed one (a form load whose
   waiting query is killed: 500). BlackBox saves both traces; **Download Glowroot data** equals `glowroot/<node>.zip` in
