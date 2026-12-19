@@ -33,13 +33,14 @@ Errors: an HTTP error status with `{"error":{"message":"…"}}` (the plugin adds
 Upload URL's own host and port (`Server.resolve`; otherwise no link). The Recording page URL
 setting, when set, takes priority over `url`.
 
-The plugin serves this at `<context>/api/blackbox`. All its actions need a login (401 without one), except the one-time token
-and secret requests under "Armed start". It takes only GET and POST: any other method (HEAD, OPTIONS, PUT, …) gets 405
+The plugin serves this at `<context>/api/blackbox`. All its actions need a login (401 without one), except `hello` and the
+one-time token and secret requests under "Armed start". It takes only GET and POST: any other method (HEAD, OPTIONS, PUT, …) gets 405
 with `Allow: GET, POST` from `BlackBoxApiFilter`, before login is checked. An unknown action,
 or a known one with the wrong method, gets 400 "Unknown action". Who may do what: see "Permissions".
 
 | Action | Method | Who | Notes |
 |---|---|---|---|
+| `hello` | GET or POST | anyone (no login, no CSRF token) | `{"service":"blackbox","api":1}`: tells a client this is a BlackBox endpoint. With an `Origin` header it adds `extensionAllowed` (whether that extension may skip the CSRF token, setting **Allowed Chrome extension IDs**). Chrome sends the extension's `Origin` on POSTs only, so the extension asks with POST. No user, setting or version data, no CORS headers |
 | `me` | GET | anyone logged in | Also `user.username`, `options` (see "App export") and `sampleData` (see "Compatibility") |
 | `list` | GET | | The recordings the user can view, newest first, each with its `url` (the viewer page); server data hidden where not allowed |
 | `create` | POST | uploaders | |

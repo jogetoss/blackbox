@@ -112,6 +112,14 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
         String origin = request.getHeader("Origin");
         Object allowedIds = getProperty("allowedExtensionIds");
         boolean fromExtension = fromAllowedExtension(origin, allowedIds == null ? null : allowedIds.toString());
+        if ("hello".equals(action)) {
+            try {
+                json(response, helloReply(origin, fromExtension));
+            } catch (JSONException e) {
+                throw new IOException(e);
+            }
+            return;
+        }
         String token = "recording-start".equals(action) || "recording-disarm".equals(action)
                 ? OneTimeTokens.tokenFrom(request.getHeader("Authorization")) : null;
         String secret = "recording-ping".equals(action) || "recording-stop".equals(action)
@@ -120,7 +128,7 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
             if (!fromExtension) {
                 error(response, HttpServletResponse.SC_FORBIDDEN, "Only the BlackBox extension may do this.");
             } else if (!flag("allowHttpUpload", true) && !secureOrLocal(request)) {
-                error(response, HttpServletResponse.SC_FORBIDDEN, "This server accepts uploads over HTTPS only. Change the Upload URL to https://.");
+                error(response, HttpServletResponse.SC_FORBIDDEN, "This server accepts uploads over HTTPS only. Use its https:// address.");
             } else {
                 try {
                     handleArmed(request, response, action, request.getParameter("id"), token, secret);
@@ -144,7 +152,7 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
         }
 
         if (post && UPLOAD_ACTIONS.contains(action) && !flag("allowHttpUpload", true) && !secureOrLocal(request)) {
-            error(response, HttpServletResponse.SC_FORBIDDEN, "This server accepts uploads over HTTPS only. Change the Upload URL to https://.");
+            error(response, HttpServletResponse.SC_FORBIDDEN, "This server accepts uploads over HTTPS only. Use its https:// address.");
             return;
         }
 
@@ -1501,6 +1509,17 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
     static void json(HttpServletResponse response, JSONObject body) throws IOException {
         response.setContentType("application/json;charset=UTF-8");
         response.getWriter().write(body.toString());
+    }
+
+    static final int API_VERSION = 1;
+
+    static JSONObject helloReply(String origin, boolean fromExtension) throws JSONException {
+        JSONObject reply = new JSONObject().put("service", "blackbox").put("api", API_VERSION);
+        // Chrome sends the extension's Origin on its POSTs only, so a GET hello has no extensionAllowed
+        if (origin != null) {
+            reply.put("extensionAllowed", fromExtension);
+        }
+        return reply;
     }
 
     static void error(HttpServletResponse response, int status, String message) throws IOException {
