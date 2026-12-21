@@ -78,8 +78,5 @@ mvn -o package    # runs the unit tests too; the jar is target/blackbox-8.2-SNAP
 Built against `wflow-core` 8.2-SNAPSHOT (javax.servlet) for Java 11 (Joget 8.2 requires Java 11 or later). The jar includes the extension's replay viewer: rebuild it
 after changing `chrome-extension/viewer.js` or `viewer.css`.
 
-```bash
-./check-joget9.sh   # builds and tests a jakarta copy against wflow-core 9.0-SNAPSHOT and 9.1-SNAPSHOT (from ~/.m2)
-```
-
-It catches Joget 9 API changes; the shipped jar stays the 8.2 build.
+The shipped jar stays the 8.2 build; Joget 9 converts it to jakarta when it installs it. To test on Joget 9, run the
+e2e specs against j912 (`e2e/README.md`, "Against Joget 9 (j912)").

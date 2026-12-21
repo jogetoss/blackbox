@@ -123,9 +123,6 @@ manifest names `javax.servlet` with Tomcat's `jakartaee-migration` before Felix 
   8.2's `wflow-core`.
 - Not used: `AppUtil.isAppEditableByCurrentUser`, which released 8.2 jars (8.2.9) don't have.
 
-`check-joget9.sh` swaps `javax.servlet` for `jakarta.servlet` in a temporary copy and runs `mvn -o test` against
-`wflow-core` 9.0-SNAPSHOT and 9.1-SNAPSHOT.
-
 **Plugin 8.2.1 names**
 
 Plugin and extension 8.2.1 call the capture summary `systemLog`. The plugin never writes that name
