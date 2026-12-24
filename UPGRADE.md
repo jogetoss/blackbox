@@ -5,9 +5,34 @@ oldest first. Upgrade the plugin and the extension together.
 
 | Plugin | Extension |
 |---|---|
+| 8.2.4 | 1.4.0 |
 | 8.2.3 | 1.3.0 |
 | 8.2.2 | 1.2.0 |
 | 8.2.1 | 1.1.0 |
+
+## 8.2.3 → 8.2.4
+
+**Extension 1.4.0 needs plugin 8.2.4.** It finds the server with the plugin's `hello` action, which older plugins don't
+have. With an older plugin the popup says **No BlackBox server found**, and new recordings get no server data and
+can't be uploaded from the extension. Upgrade the plugin first.
+
+**The Upload URL and Recording page URL settings are gone.** The extension finds the server of the tab you record on;
+click **Allow** in the popup once per server. The old Upload URL's site keeps its access, and its path becomes that
+site's **Path override** when it doesn't end in `/api/blackbox`. The old Recording page URL moves to that site. See
+[Extension settings](chrome-extension/README.md#extension-settings).
+
+**A recording uploads only to the server it was recorded on.** One made where no server was found, and one imported
+from a ZIP, stays on the computer: download it as ZIP or HTML. To put a ZIP on a server, import it on the server's own
+BlackBox page.
+
+**The extension's Recordings page lists only the recordings in this browser and the linked folder.** Your recordings
+from other browsers are on the server's list, `<context>/blackbox/`.
+
+**Custom servers (not the Joget plugin) must answer `POST ?action=hello`** with `{"service":"blackbox","api":1}`, or
+extension 1.4.0 doesn't find them. An endpoint that is not at `<context>/api/blackbox` also needs
+`/.well-known/blackbox` or the site's **Path override**. See [Finding the server](ARCHITECTURE.md#finding-the-server).
+
+**The API takes only GET and POST.** Any other method gets HTTP 405.
 
 ## 8.2.2 → 8.2.3
 

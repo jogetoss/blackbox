@@ -49,6 +49,7 @@ Glowroot data** works with Glowroot 0.14.2 to 0.14.6 (checked on 0.14.2, 0.14.4 
 
 | Plugin | Extension |
 |---|---|
+| 8.2.4 | 1.4.0 |
 | 8.2.3 | 1.3.0 |
 | 8.2.2 | 1.2.0 |
 | 8.2.1 | 1.1.0 |
