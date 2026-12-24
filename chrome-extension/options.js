@@ -21,10 +21,10 @@ $('add').onclick = () => {
     return;
   }
   const origin = new URL(url).origin;
-  const hadAccess = Server.hasPermission(origin);
+  // This click is not the popup's Allow: the background must not take the access back when it finds nothing
+  chrome.storage.session.remove('addingSite').catch(() => {});
   const asked = chrome.permissions.request({ origins: [origin + '/*'] });
   (async () => {
-    const before = await hadAccess;
     if (!(await asked)) {
       show('error', `BlackBox needs access to ${origin} to look for its server.`);
       return;
@@ -32,9 +32,10 @@ $('add').onclick = () => {
     show('', `Looking for a BlackBox server on ${origin}…`);
     const found = await Server.discover(url, { fresh: true });
     if (found.status !== 'found') {
-      if (!before) await chrome.permissions.remove({ origins: [origin + '/*'] }).catch(() => {});
-      show('error', `No BlackBox server found on ${origin}.` + (before ? ' Set its path below if it has one.' : ''));
+      show('error', `No BlackBox server found on ${origin}. If it has one at another path, set its Path override below; if not, click Remove.`);
       await render();
+      const more = [...$('sites').children].find((b) => b.dataset.origin === origin)?.querySelector('details');
+      if (more) more.open = true;
       return;
     }
     $('addUrl').value = '';

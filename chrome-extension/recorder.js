@@ -296,7 +296,7 @@ async function ping() {
   pinging = true;
   try {
     const res = await fetch(log.uploadUrl + '?' + new URLSearchParams({ action: 'recording-ping', id: log.id, lastSavedAt, videoBytes }),
-      { method: 'POST', credentials: 'include', headers: secretHeader(log) });
+      { method: 'POST', credentials: 'include', headers: secretHeader(log), redirect: 'error' });
     if (res.status === 401) {
       clearInterval(pingTimer);
       serverNote = 'Server capture ended: logged out';
@@ -432,7 +432,7 @@ async function stopOnServer(report) {
   const timer = setTimeout(() => abort.abort(), STOP_WAIT_MS);
   try {
     const res = await fetch(log.uploadUrl + '?' + new URLSearchParams({ action: 'recording-stop', id: log.id, ...Quick.exportParams(meta.options) }),
-      { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', ...secretHeader(log) }, body: JSON.stringify(body), signal: abort.signal });
+      { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', ...secretHeader(log) }, body: JSON.stringify(body), signal: abort.signal, redirect: 'error' });
     if (!res.ok) {
       console.warn('Could not stop the server capture: HTTP', res.status);
       return false;
@@ -443,7 +443,7 @@ async function stopOnServer(report) {
     while (e?.state === 'exporting' && Date.now() < until) {
       await new Promise((r) => setTimeout(r, STOP_POLL_MS));
       const poll = await fetch(log.uploadUrl + '?' + new URLSearchParams({ action: 'app-export', id: log.id }),
-        { credentials: 'include', signal: abort.signal }).then((r) => r.json()).catch(() => null);
+        { credentials: 'include', signal: abort.signal, redirect: 'error' }).then((r) => r.json()).catch(() => null);
       if (!poll?.appExport) break;
       e = poll.appExport;
     }

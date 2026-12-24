@@ -76,7 +76,7 @@ Each recording keeps the endpoint it was made with (`recording.serverCapture.end
 uploaded only there (`Server.uploadTarget`). A recording with none (no server found, or an older recording without
 `legacyUploadUrl`) shows **No server** and stays on this computer: Download ZIP or HTML. Imported recordings stay
 local too, and import drops `endpoint` from the file. A recording in the linked folder can come from anywhere: its server
-is the one the extension noted when it moved it there (meta `server:<id>`), never one named in its file. Every
+is the one the extension noted when it moved it there (its upload target then, meta `server:<id>`), never one named in its file. Every
 credentialed call refuses a redirect. A recording from before detection, which names only its server's origin, uploads to `legacyUploadUrl`
 when it started before `migratedAt` (see "Extension storage").
 
@@ -821,8 +821,8 @@ last `me.options`), `theme`, `textSize`, `openOnServer` (on unless turned off), 
 `quick` (quick settings), `legacyUploadUrl` and `migratedAt`. `Server.migrate` (on start, once) moves the settings
 of extensions before detection: `uploadUrl` becomes `legacyUploadUrl` and, when not at `/api/blackbox`, the site's
 path override; `viewUrl` the site's `pageUrl`; `quickOffer` that endpoint's offer; then it removes the three keys.
-**`chrome.storage.session`:** `rec` (`recIncognito` in incognito) = `{tabId, windowId, mode, startedAt?,
-serverCapture?}`, the recording in progress (`startedAt` once a source is picked); `armedToken` (see "Armed start").
+**`chrome.storage.session`:** `rec` (`recIncognito` in incognito) = `{tabId, windowId, mode, attached?,
+serverSkipped?, serverCapture?, startedAt?}`, the recording in progress (see "Startup"; `startedAt` once the recorder has started recording); `armedToken` (see "Armed start").
 
 **Incognito:** the manifest sets `"incognito": "split"`, so an incognito window gets its own service worker and
 extension pages with incognito's cookies: calls to a server use that window's login. The two copies can't
@@ -848,9 +848,9 @@ shows the note in the popup and on the Recordings page.
 - to `background`: `get-state`, `arm`, `disarm`, `get-armed` (popup), `start {tabId, mode, streamId}` (popup); from the
   recorder during startup `attach` (answers `debuggerAttachMs`), `server-start` (answers `serverCapture`,
   `serverStartMs`, `serverHandledMs`), `server-skip {waitedMs}`, `recording-started {startedAt}` (answers the tab);
-  `stop {reason}` (popup, or the recorder: `user`, `sharing-stopped`).
+  `stop {reason}` (popup, or the recorder: `user`, `sharing-stopped`); `discard` (popup or recorder).
 - to `recorder`: `cdp {method, params, t, body}` (debugger events), `cancelled {reason}` (a stop during startup that
-  the user didn't ask for), `stop {reason}`; it answers `{id, stopSent}`.
+  the user didn't ask for), `stop {reason}`, which it answers with `{id, stopSent}`; `discard` (drop the recording).
 
 **Startup:** the recorder starts `MediaRecorder` only after both steps below. Until then nothing is recorded and the
 popup's button reads **Cancel**.

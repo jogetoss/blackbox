@@ -236,7 +236,7 @@ const Actions = (() => {
     if (failed) throw new Error('Move failed' + (failed.error ? ' (' + failed.error + ')' : '') + '. The recording is still in browser storage.');
 
     if (rec.uploaded) await idbMetaPut('uploaded:' + row.id, rec.uploaded);
-    await idbMetaPut('server:' + row.id, { endpoint: rec.imported ? null : Server.recordingEndpoint(rec.report) });
+    await idbMetaPut('server:' + row.id, { endpoint: await Server.uploadTarget({ kind: 'saved', imported: rec.imported }, rec.report) });
     await idbDelete(row.id);
     if (Store.state.folderReady) await Store.scanFolder();
     const onDisk = Store.state.diskItems.some((d) => d.id === row.id);

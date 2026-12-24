@@ -164,13 +164,21 @@ async function serverStart() {
   const serverStartMs = Date.now() - t0;
   const now = await getState();
   if (now?.windowId !== rec.windowId || now.serverSkipped) {
-    if (!now || now.windowId === rec.windowId) await stopTagging();
     if (serverCapture.id) await postAction(serverCapture.uploadUrl, 'recording-stop', serverCapture.id, {}, secretHeaders(serverCapture)).catch(() => {});
     if (now?.windowId !== rec.windowId) throw new Error('Recording was cancelled.');
     return { discarded: true, serverStartMs };
   }
   const { startMs, ...kept } = serverCapture;
   await setState({ ...now, serverCapture: kept });
+  if (kept.id) {
+    await startTagging(rec.tabId, kept);
+    // Cancelled meanwhile: the rule goes, unless a newer recording has set its own
+    const after = await getState();
+    if (after?.windowId !== rec.windowId) {
+      if (!after?.serverCapture?.id) await stopTagging();
+      throw new Error('Recording was cancelled.');
+    }
+  }
   return { serverCapture: kept, serverStartMs, serverHandledMs: startMs };
 }
 
@@ -257,17 +265,21 @@ async function startServerCapture(tabId) {
     await Server.forget(tab.url);
     return { status: 'off', server: origin, endpoint, message: e instanceof TypeError ? `Could not reach ${origin}` : e.message };
   }
-  await chrome.declarativeNetRequest.updateSessionRules({
+  return { status: 'on', id, server: origin, endpoint, uploadUrl, slowMs, pingMs, lostMs, maxRecordingMs, maxSizeMb, startMs,
+    ...(captureSecret ? { captureSecret, armed: true } : {}) };
+}
+
+// The tab's requests to the server carry the capture's id
+function startTagging(tabId, capture) {
+  return chrome.declarativeNetRequest.updateSessionRules({
     removeRuleIds: [CAPTURE_RULE],
     addRules: [{
       id: CAPTURE_RULE,
       priority: 1,
-      action: { type: 'modifyHeaders', requestHeaders: [{ header: CAPTURE_HEADER, operation: 'set', value: id }] },
-      condition: { tabIds: [tabId, chrome.tabs.TAB_ID_NONE], urlFilter: '|' + origin + '/', resourceTypes: ALL_RESOURCE_TYPES },
+      action: { type: 'modifyHeaders', requestHeaders: [{ header: CAPTURE_HEADER, operation: 'set', value: capture.id }] },
+      condition: { tabIds: [tabId, chrome.tabs.TAB_ID_NONE], urlFilter: '|' + capture.server + '/', resourceTypes: ALL_RESOURCE_TYPES },
     }],
   });
-  return { status: 'on', id, server: origin, endpoint, uploadUrl, slowMs, pingMs, lostMs, maxRecordingMs, maxSizeMb, startMs,
-    ...(captureSecret ? { captureSecret, armed: true } : {}) };
 }
 
 function stopTagging() {
