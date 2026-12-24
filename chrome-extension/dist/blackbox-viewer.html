@@ -354,9 +354,6 @@ button.warn { background: var(--warn-bg); color: var(--warn); border-color: var(
 }
 .toast[hidden] { display: none; }
 
-.fix-url { display: grid; gap: 4px; }
-.fix-url[hidden] { display: none; }
-.fix-url input { width: 100%; box-sizing: border-box; font-family: var(--mono); }
 .info p.note { color: var(--fg-2); margin: 0 0 8px; }
 .info details.process { margin: 8px 0; }
 .info details.process summary { cursor: pointer; font-weight: 600; }
@@ -2230,7 +2227,7 @@ const FEATURES = [
     { extension: 'Also says whether server data was captured; they show on the server after the upload.', server: 'Also a snapshot of the server at recording start: host, process, Java, Joget, database, connection pool, license and system properties.', file: 'Also the server snapshot at recording start, when it was included.' }],
   ['Where this copy is', 'The first label in the status bar says where the open copy lives (In this browser, In folder, Opened from files, On <server>, Downloaded file), so Delete is never mistaken for deleting another copy.', ALL],
   ['Notes', 'The notes typed at upload (steps, what went wrong), under the header.', ['server', 'file']],
-  ['Upload', 'Sends the recording to the Upload URL\'s server, using your login there. After a recording stops, it is uploaded by itself and the server\'s page opens when you are logged in (Settings: Open recordings on the server when you are logged in). When that automatic upload fails, the button shows ⚠ Upload: hover for the reason; click to check again and, if it still fails, see the fix (change the Upload URL, log in, allow access) in place of the form.', ['extension']],
+  ['Upload', 'Sends the recording to the server it was recorded on, using your login there. After a recording stops, it is uploaded by itself and the server\'s page opens when you are logged in (Settings: Open recordings on the server when you are logged in). When that automatic upload fails, the button shows ⚠ Upload: hover for the reason; click to check again and, if it still fails, see the fix (log in, allow access, or set the site\'s path in Settings) in place of the form. A recording made where no BlackBox server was found, or imported, shows No server: it stays on this computer, so download it as ZIP or HTML.', ['extension']],
   ['Move to folder', 'Moves recording.webm and session.json to Downloads/blackbox/ to free browser storage. Link that folder on the Recordings page to keep it listed.', ['extension']],
   ['Download ZIP', 'One ZIP of the recording, to import on a BlackBox server or in another browser.', ['extension', 'server'],
     { server: 'Includes the system logs, traces and Glowroot data; while the Glowroot data is still being built (30 to 90 seconds after the recording stopped) it waits.' }],
@@ -2245,7 +2242,7 @@ const FEATURES = [
   ['Link to a moment', 'The address carries the playhead time (?t=5.8) and follows it. Copy the address to share that moment; opening it starts there.', ['extension', 'server', 'file']],
   ['Resize', 'Drag the grip between the video and the panel, or above a row\'s details, or click it and use the arrow keys (Shift for bigger steps). Double-click a grip to reset it. Remembered in this browser.', ALL],
   ['Text size and Theme', 'Set in the extension\'s Settings, or with the Text size and Theme pickers in the header of a downloaded HTML file or the standalone viewer.', ALL,
-    { server: 'Used when the BlackBox extension\'s Upload URL is this server. Without it the page follows the system theme; use the browser\'s zoom.',
+    { server: 'Used when the BlackBox extension has found this server (after Check and add on one of its pages). Without it the page follows the system theme; use the browser\'s zoom.',
       file: 'The pickers in the header. Remembered in this browser for every BlackBox file opened from disk.',
       viewer: 'The pickers in the header. Remembered in this browser for every BlackBox file opened from disk.' }],
 ];

@@ -38,6 +38,12 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.0</version>
+                <configuration>
+                    <!-- Joget's home for the tests: without it Joget looks for ~/wflow/app_datasource.properties and logs an error -->
+                    <systemPropertyVariables>
+                        <wflow.home>${project.build.testOutputDirectory}/wflow/</wflow.home>
+                    </systemPropertyVariables>
+                </configuration>
             </plugin>
             <plugin>
                 <!-- H2 2.x (as in Glowroot 0.14.6) for GlowrootDataTest, next to H2 1.4.199 on the test classpath:

@@ -140,6 +140,28 @@ public class ServerCaptureStore {
         }));
     }
 
+    // Discard in the extension: the owner's capture, not attached to a recording, is deleted at once. The meta is marked
+    // first (and expired, so the hourly sweep removes anything a delete leaves), then the folder goes: its lock is in it.
+    public boolean discard(String id, String owner) throws IOException {
+        boolean marked = Boolean.TRUE.equals(lockedIfExists(id, () -> {
+            JSONObject meta = readMeta(id);
+            if (meta == null || !owner.equals(meta.optString("owner")) || meta.has("recording")) {
+                return false;
+            }
+            long now = System.currentTimeMillis();
+            if (!meta.has("stoppedAt")) {
+                meta.put("stoppedAt", now);
+            }
+            meta.put("stopReason", "discarded").put("discarded", true).put("expiresAt", 0);
+            writeMeta(id, meta);
+            return true;
+        }));
+        if (marked) {
+            deleteDir(root.resolve(id));
+        }
+        return marked;
+    }
+
     private static long stopTime(JSONObject meta, long clientStoppedAt, long lostMs, long now) {
         if (clientStoppedAt < 0) {
             return now;
@@ -243,7 +265,7 @@ public class ServerCaptureStore {
 
     private JSONObject attachLocked(String id, String owner, Path target, boolean withApps) throws IOException {
         JSONObject meta = readMeta(id);
-        if (meta == null || !owner.equals(meta.optString("owner")) || meta.has("recording")) {
+        if (meta == null || !owner.equals(meta.optString("owner")) || meta.has("recording") || meta.optBoolean("discarded")) {
             return null;
         }
         Path dir = root.resolve(id);

@@ -87,7 +87,23 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
         return stores.get();
     }
 
+    static final String SLOW_START_SETTING = "logSlowStarts";
+    static final String START_AT = "blackbox.startAt";
+
     public void handle(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        if (!"recording-start".equals(request.getParameter("action")) || !"POST".equalsIgnoreCase(request.getMethod())) {
+            handleAction(request, response);
+            return;
+        }
+        request.setAttribute(START_AT, System.currentTimeMillis());
+        String id = request.getParameter("id");
+        String what = "BlackBox recording-start (capture " + (ServerCaptureStore.isValidId(id) ? id : "?") + ")";
+        try (StartWatchdog.Watch w = StartWatchdog.begin(what, flag(SLOW_START_SETTING, true))) {
+            handleAction(request, response);
+        }
+    }
+
+    private void handleAction(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
         String action = request.getParameter("action");
         boolean post = "POST".equalsIgnoreCase(request.getMethod());
         response.setHeader("Cache-Control", "no-store");
@@ -96,15 +112,23 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
         String origin = request.getHeader("Origin");
         Object allowedIds = getProperty("allowedExtensionIds");
         boolean fromExtension = fromAllowedExtension(origin, allowedIds == null ? null : allowedIds.toString());
+        if ("hello".equals(action)) {
+            try {
+                json(response, helloReply(origin, fromExtension));
+            } catch (JSONException e) {
+                throw new IOException(e);
+            }
+            return;
+        }
         String token = "recording-start".equals(action) || "recording-disarm".equals(action)
                 ? OneTimeTokens.tokenFrom(request.getHeader("Authorization")) : null;
-        String secret = "recording-ping".equals(action) || "recording-stop".equals(action)
+        String secret = "recording-ping".equals(action) || "recording-stop".equals(action) || "recording-discard".equals(action)
                 ? request.getHeader(OneTimeTokens.SECRET_HEADER) : null;
         if (post && (token != null || secret != null)) {
             if (!fromExtension) {
                 error(response, HttpServletResponse.SC_FORBIDDEN, "Only the BlackBox extension may do this.");
             } else if (!flag("allowHttpUpload", true) && !secureOrLocal(request)) {
-                error(response, HttpServletResponse.SC_FORBIDDEN, "This server accepts uploads over HTTPS only. Change the Upload URL to https://.");
+                error(response, HttpServletResponse.SC_FORBIDDEN, "This server accepts uploads over HTTPS only. Use its https:// address.");
             } else {
                 try {
                     handleArmed(request, response, action, request.getParameter("id"), token, secret);
@@ -128,7 +152,7 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
         }
 
         if (post && UPLOAD_ACTIONS.contains(action) && !flag("allowHttpUpload", true) && !secureOrLocal(request)) {
-            error(response, HttpServletResponse.SC_FORBIDDEN, "This server accepts uploads over HTTPS only. Change the Upload URL to https://.");
+            error(response, HttpServletResponse.SC_FORBIDDEN, "This server accepts uploads over HTTPS only. Use its https:// address.");
             return;
         }
 
@@ -195,6 +219,8 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
                 stopServerCapture(request, response, access, id);
             } else if ("recording-ping".equals(action) && post) {
                 pingServerCapture(request, response, access, id);
+            } else if ("recording-discard".equals(action) && post) {
+                discardServerCapture(response, id, access.user.getUsername());
             } else if ("app-export".equals(action) && !post) {
                 JSONObject pending = ServerCaptureStore.isValidId(id) ? captureMeta(id) : null;
                 if (pending == null || !access.user.getUsername().equals(pending.optString("owner"))) {
@@ -707,7 +733,7 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
     }
 
     static final java.util.Set<String> UPLOAD_ACTIONS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "create", "video", "import", "recording-arm", "recording-start", "recording-stop", "recording-ping"));
+            "create", "video", "import", "recording-arm", "recording-start", "recording-stop", "recording-ping", "recording-discard"));
 
     static boolean secureOrLocal(HttpServletRequest request) {
         if (request.isSecure() || "https".equalsIgnoreCase(request.getHeader("X-Forwarded-Proto"))) {
@@ -802,6 +828,10 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
         if (secret != null) {
             body.put("captureSecret", secret);
         }
+        Object startAt = request.getAttribute(START_AT);
+        if (startAt instanceof Long) {
+            body.put("startMs", System.currentTimeMillis() - (Long) startAt);
+        }
         json(response, body);
     }
 
@@ -877,12 +907,26 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
             }
             return;
         }
+        if ("recording-discard".equals(action)) {
+            discardServerCapture(response, id, owner);
+            return;
+        }
         if (!ServerCapture.store().stop(id, owner, longParam(request, "stoppedAt"), LivenessKnobs.lostMs())) {
             error(response, HttpServletResponse.SC_NOT_FOUND, "Server capture not found.");
             return;
         }
         ServerCapture.close(id);
         json(response, new JSONObject().put("stopped", id));
+    }
+
+    private void discardServerCapture(HttpServletResponse response, String id, String owner) throws IOException, JSONException {
+        if (!ServerCaptureStore.isValidId(id) || !ServerCapture.store().discard(id, owner)) {
+            error(response, HttpServletResponse.SC_NOT_FOUND, "Server capture not found.");
+            return;
+        }
+        // After the owner check; a write the open capture still makes into the deleted folder fails quietly
+        ServerCapture.close(id);
+        json(response, new JSONObject().put("discarded", id));
     }
 
     static JSONObject withLiveness(JSONObject started) throws JSONException {
@@ -1481,6 +1525,17 @@ public class BlackBoxPlugin extends ExtDefaultPlugin implements SystemConfigurab
     static void json(HttpServletResponse response, JSONObject body) throws IOException {
         response.setContentType("application/json;charset=UTF-8");
         response.getWriter().write(body.toString());
+    }
+
+    static final int API_VERSION = 1;
+
+    static JSONObject helloReply(String origin, boolean fromExtension) throws JSONException {
+        JSONObject reply = new JSONObject().put("service", "blackbox").put("api", API_VERSION);
+        // Chrome sends the extension's Origin on its POSTs only, so a GET hello has no extensionAllowed
+        if (origin != null) {
+            reply.put("extensionAllowed", fromExtension);
+        }
+        return reply;
     }
 
     static void error(HttpServletResponse response, int status, String message) throws IOException {

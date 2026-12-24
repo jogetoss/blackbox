@@ -32,6 +32,12 @@ let lastSavedAt = 0;
 let videoBytes = 0;
 let serverNote = '';
 
+let stopping = null;
+let startDone = Promise.resolve();
+let cancelled = null;
+
+const SERVER_WAIT_MS = 10000;
+
 const WARN_BEFORE = 2 * 60 * 1000;
 const DEFAULT_LIMIT = 30 * 60 * 1000;
 let limitAt = 0;
@@ -47,10 +53,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.target !== 'recorder' || sender.id !== chrome.runtime.id
     || !(sender.url || '').startsWith(chrome.runtime.getURL(''))) return;
   if (msg.type === 'cdp') { if (meta) onCdp(msg); return; }
+  if (msg.type === 'cancelled') { cancelled = msg.reason || 'cancelled'; cancelWait?.(); return; }
+  if (msg.type === 'discard') {
+    discardRecording().then(() => sendResponse({}), (e) => sendResponse({ error: e.message || String(e) }));
+    return true;
+  }
   if (msg.type === 'stop') {
     stopAndSave(msg.reason).then(sendResponse, (e) => sendResponse({ error: e.message || String(e) }));
     return true;
   }
+});
+
+confirmClick($('discard'), () => {
+  $('stop').disabled = true;
+  $('discard').disabled = true;
+  chrome.runtime.sendMessage({ target: 'background', type: 'discard' });
 });
 
 $('stop').onclick = () => {
@@ -121,11 +138,14 @@ async function pickAndStart() {
       chrome.runtime.sendMessage({ target: 'background', type: 'stop', reason: 'size-limit' });
     }
   };
-  const startedAt = Date.now();
-  recorder.start(1000);
-
   stream.getVideoTracks()[0].onended = () =>
     chrome.runtime.sendMessage({ target: 'background', type: 'stop', reason: 'sharing-stopped' });
+
+  const startup = await prepare();
+  if (!startup) return;
+
+  const startedAt = Date.now();
+  recorder.start(1000);
 
   const settings = stream.getVideoTracks()[0].getSettings();
   meta = { startedAt, settings: { ...settings, displaySurface: settings.displaySurface || (mode === 'tab' ? 'browser' : undefined) } };
@@ -138,17 +158,31 @@ async function pickAndStart() {
       micError ? `No microphone: ${micError}` : '',
     ].filter(Boolean).join('; ') || undefined,
   };
-  const res = await chrome.runtime.sendMessage({ target: 'background', type: 'source-picked', startedAt });
-  if (res?.error) throw new Error(res.error);
-  meta.tab = { url: res.url, title: res.title };
-  meta.serverCapture = res.serverCapture;
+  meta.startup = startup.timings;
+  meta.serverCapture = startup.serverCapture;
   meta.options = Quick.options(await Quick.get());
-  maskOn = Mask.on((await chrome.storage.local.get('quickOffer')).quickOffer, await Quick.get());
+  maskOn = Mask.on(await Server.offer(meta.serverCapture?.endpoint), await Quick.get());
   meta.credentialsMasked = maskOn;
   meta.userAgent = navigator.userAgent;
   recId = recordingId(startedAt);
   lastSavedAt = startedAt;
-  await idbPartialPut(recId + ':meta', { ...meta, lastSavedAt });
+  let markStarted;
+  startDone = new Promise((resolve) => { markStarted = resolve; });
+  let res;
+  try {
+    try {
+      res = await bgCall({ type: 'recording-started', startedAt });
+    } catch (e) {
+      if (!stopping) throw e;
+      const tab = await chrome.tabs.get(tabId).catch(() => ({}));
+      res = { url: tab.url, title: tab.title };
+    }
+    meta.tab = { url: res.url, title: res.title };
+    await idbPartialPut(recId + ':meta', { ...meta, lastSavedAt });
+  } finally {
+    markStarted();
+  }
+  if (stopping) return;
   saveTimer = setInterval(() => { saving = saving.then(savePart).catch((e) => console.warn('Could not save progress:', e)); }, SAVE_EVERY);
   if (meta.serverCapture?.status === 'on' && meta.serverCapture.pingMs > 0) pingTimer = setInterval(ping, meta.serverCapture.pingMs);
 
@@ -156,6 +190,7 @@ async function pickAndStart() {
   limitAt = startedAt + (meta.serverCapture?.maxRecordingMs > 0 ? meta.serverCapture.maxRecordingMs : DEFAULT_LIMIT);
 
   $('stop').hidden = false;
+  $('discard').hidden = false;
   const tick = () => {
     const now = Date.now();
     $('status').textContent = `Recording… ${clock(now - startedAt)}${limitAt ? ` (${clock(Math.max(0, limitAt - now))} left)` : ''} (logs from: ${res.title || res.url}; sound: ${soundLabel(meta.audio)})${serverNote ? ' ' + serverNote : ''}`;
@@ -174,6 +209,64 @@ async function pickAndStart() {
 
   const win = await chrome.windows.getCurrent();
   await chrome.windows.update(win.id, { state: 'minimized' });
+}
+
+async function bgCall(msg) {
+  const res = await chrome.runtime.sendMessage({ target: 'background', ...msg });
+  if (res?.error) throw new Error(res.error);
+  return res;
+}
+
+let cancelWait = null;
+
+function checkCancelled() {
+  if (cancelled) throw new Error(`Not started: ${cancelled}.`);
+}
+
+// Startup: attach to the tab, then start the server capture. Recording starts only after both. A slow server gets
+// a choice after SERVER_WAIT_MS: record without server data, or cancel. Returns null when the user cancelled.
+async function prepare() {
+  const cancel = new Promise((resolve) => { cancelWait = () => resolve({ cancelled: true }); });
+  $('status').textContent = 'Starting: connecting to the tab…';
+  const attached = await Promise.race([bgCall({ type: 'attach' }), cancel]);
+  checkCancelled();
+  $('status').textContent = 'Starting: waiting for the server…';
+  const t0 = Date.now();
+  const answer = bgCall({ type: 'server-start' }).then((r) => ({ r }), (error) => ({ error }));
+  let got = await Promise.race([answer, cancel, new Promise((r) => setTimeout(() => r(null), SERVER_WAIT_MS))]);
+  checkCancelled();
+  if (!got) {
+    $('slowText').textContent = `The server has not answered for ${SERVER_WAIT_MS / 1000} seconds. `
+      + 'Record without its data (logs, traces, server load, app export), or cancel and try again later.';
+    $('slow').hidden = false;
+    const choice = new Promise((resolve) => {
+      $('skipServer').onclick = () => resolve({ choice: 'skip' });
+      $('cancelStart').onclick = () => resolve({ choice: 'cancel' });
+    });
+    got = await Promise.race([answer, choice, cancel]);
+    $('slow').hidden = true;
+    checkCancelled();
+    if (got.choice === 'cancel') {
+      $('status').textContent = 'Cancelled.';
+      await bgCall({ type: 'stop', reason: 'user' }).catch(() => {});
+      return null;
+    }
+    if (got.choice === 'skip') {
+      const waitedMs = Date.now() - t0;
+      const skip = await bgCall({ type: 'server-skip', waitedMs });
+      got = skip.answered ? { r: { serverCapture: skip.serverCapture } } : { r: { serverCapture: skip.serverCapture }, skippedAfterMs: waitedMs };
+    }
+  }
+  if (got.error) throw got.error;
+  return {
+    serverCapture: got.r.serverCapture,
+    timings: {
+      debuggerAttachMs: attached.debuggerAttachMs,
+      serverStartMs: got.r.serverStartMs,
+      serverHandledMs: got.r.serverHandledMs,
+      serverSkippedAfterMs: got.skippedAfterMs,
+    },
+  };
 }
 
 async function savePart() {
@@ -256,7 +349,10 @@ function stopInputs() {
 }
 
 async function stopAndSave(reason) {
-  if (!meta) return null;
+  if (!meta || stopping) return null;
+  stopping = reason;
+  await startDone;
+  if (!meta || !recId) return null;
   clearInterval(timer);
   $('limit').hidden = true;
   document.title = TITLE;
@@ -291,6 +387,31 @@ async function stopAndSave(reason) {
   $('status').textContent = 'Saved.';
   setTimeout(() => window.close(), 500);
   return { id, stopSent };
+}
+
+async function discardRecording() {
+  if (!meta || stopping) return;
+  stopping = 'discarded';
+  await startDone;
+  clearInterval(timer);
+  clearInterval(saveTimer);
+  clearInterval(pingTimer);
+  $('limit').hidden = true;
+  document.title = TITLE;
+  await saving;
+  if (recorder && recorder.state !== 'inactive') {
+    recorder.ondataavailable = null;
+    await new Promise((resolve) => { recorder.onstop = resolve; recorder.stop(); });
+  }
+  stopInputs();
+  const id = recId;
+  meta = null;
+  chunks.length = 0;
+  if (id) await idbPartialClear(id).catch(() => {});
+  $('stop').hidden = true;
+  $('discard').hidden = true;
+  $('status').textContent = 'Discarded: nothing was kept.';
+  setTimeout(() => window.close(), 800);
 }
 
 const STOP_WAIT_MS = 150000;

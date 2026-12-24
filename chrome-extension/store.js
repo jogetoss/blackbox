@@ -6,14 +6,23 @@ const Store = (() => {
     folderReady: false,
   };
 
+  // server: the endpoint a recording may be uploaded to; null = none (stays on this computer); undefined = read when needed (disk)
   async function allRows() {
-    const saved = (await idbList()).map((r) => ({ kind: 'saved', id: r.id, ...summary(r.report), uploaded: r.uploaded, uploadProblem: r.uploadProblem, recovered: !!r.recovered, imported: !!r.imported, onDisk: false }));
+    const list = await idbList();
+    const saved = [];
+    for (const r of list) {
+      const row = { kind: 'saved', id: r.id, ...summary(r.report), uploaded: r.uploaded, uploadProblem: r.uploadProblem, recovered: !!r.recovered, imported: !!r.imported, onDisk: false };
+      row.server = await Server.uploadTarget(row, r.report);
+      saved.push(row);
+    }
     const savedIds = new Set(saved.map((r) => r.id));
     for (const r of saved) if (state.diskItems.some((d) => d.id === r.id)) r.onDisk = true;
     const disk = [];
     for (const d of state.diskItems) {
       if (savedIds.has(d.id)) continue;
-      disk.push({ ...d, kind: 'disk', uploaded: await idbMetaGet('uploaded:' + d.id), onDisk: true });
+      const row = { ...d, kind: 'disk', uploaded: await idbMetaGet('uploaded:' + d.id), recordedOn: await idbMetaGet('server:' + d.id), onDisk: true };
+      row.server = await Server.uploadTarget(row, { recording: { startedAt: d.startedAt } });
+      disk.push(row);
     }
     const local = new Set([...saved, ...disk].map((r) => r.id));
     const history = (await idbHistoryList()).filter((h) => !local.has(h.id)).map((h) => ({ ...h, kind: 'history', onDisk: false }));
@@ -135,8 +144,14 @@ const Store = (() => {
       a.target = '_blank';
       a.textContent = 'Uploaded';
       out.push(a);
+    } else if (!r.uploaded && r.server === null && (r.kind === 'saved' || r.kind === 'disk')) {
+      const b = badge('No server', false);
+      b.title = 'Made where no BlackBox server was found, or imported: it stays on this computer. Download it as ZIP or HTML.';
+      out.push(b);
     } else {
-      out.push(badge(r.uploaded ? 'Uploaded' : 'Not uploaded', !!r.uploaded));
+      const b = badge(r.uploaded ? 'Uploaded' : 'Not uploaded', !!r.uploaded);
+      if (!r.uploaded && r.server) b.title = 'Uploads to ' + Server.host(r.server);
+      out.push(b);
     }
     if (r.recovered) out.push(badge('Recovered', false));
     if (r.imported) out.push(badge('Imported', false));

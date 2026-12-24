@@ -1,13 +1,14 @@
 const Actions = (() => {
   const $ = (id) => document.getElementById(id);
-  let settings = { uploadUrl: '', viewUrl: '' };
+  const NO_SERVER = 'No server: this recording stays on this computer (it was made where no BlackBox server was found, or imported). Download it as ZIP or HTML.';
   const created = {};
-  const form = { row: null, onUploaded: async () => {}, onChange: () => {}, ready: Promise.resolve(), options: null };
+  const form = { row: null, target: undefined, onUploaded: async () => {}, onChange: () => {}, ready: Promise.resolve(), options: null };
 
-  Server.getSettings().then((s) => { settings = s; });
-  chrome.storage.onChanged.addListener(async (changes) => {
-    if (changes.uploadUrl || changes.viewUrl) settings = await Server.getSettings();
-  });
+  // The server a recording may be uploaded to: the one it was recorded with, never one from an imported file
+  async function targetFor(row) {
+    const rec = await Store.load(row.kind, row.id);
+    return Server.uploadTarget(row, rec.report);
+  }
 
   function initUploadForm(onUploaded, onChange) {
     form.onUploaded = onUploaded;
@@ -22,20 +23,30 @@ const Actions = (() => {
 
   function showUpload(row) {
     form.row = row;
+    form.target = undefined;
     const title = row.tab?.title || row.tab?.url || '';
     $('upHeading').textContent = 'Upload: ' + (title || 'recording');
+    $('upSend').disabled = true;
+    const targetReady = targetFor(row).catch(() => null).then((t) => {
+      if (form.row !== row) return t;
+      form.target = t;
+      $('upSend').disabled = !t;
+      if (t) $('upHeading').textContent = `Upload to ${Server.host(t)}: ` + (title || 'recording');
+      else status(NO_SERVER);
+      return t;
+    });
     $('upTitle').value = title;
     $('upNotes').value = '';
     for (const id of ['upAtStop', 'upAppsRow', 'upSampleRow', 'upMaskRow']) $(id).hidden = true;
     form.options = null;
-    form.ready = sampleOptions(row).catch(() => { });
+    form.ready = targetReady.then((t) => sampleOptions(row, t)).catch(() => { });
     status('');
     $('uploadBox').hidden = false;
     $('upTitle').focus();
     form.onChange();
   }
 
-  async function sampleOptions(row) {
+  async function sampleOptions(row, target) {
     const rec = await Store.load(row.kind, row.id);
     const recording = rec?.report?.recording;
     const atStop = (recording?.serverCapture || recording?.systemLog)?.appExport;
@@ -51,9 +62,8 @@ const Actions = (() => {
     $('upSample').checked = !!o?.sampleData && o.sampleData !== 'none';
     $('upMask').checked = o?.sampleData === 'masked';
     $('upApps').onchange?.();
-    if (!settings.uploadUrl) settings = await Server.getSettings();
-    if (!settings.uploadUrl || !(await Server.hasPermission(settings.uploadUrl))) return;
-    const me = await Server.me(settings.uploadUrl);
+    if (!target || !(await Server.hasPermission(target))) return;
+    const me = await Server.me(target);
     $('upAppsRow').hidden = !me.options?.apps;
     $('upSampleRow').hidden = !me.options?.sample;
     $('upMaskRow').hidden = !me.options?.mask;
@@ -79,60 +89,60 @@ const Actions = (() => {
 
   async function uploadNow(row) {
     showUpload(row);
-    if (!settings.uploadUrl) settings = await Server.getSettings();
-    if (!settings.uploadUrl) {
-      status('Not uploaded: set the Upload URL first: ', 'Settings', () => chrome.runtime.openOptionsPage());
+    const target = await targetFor(row).catch(() => null);
+    if (!target) {
+      status(NO_SERVER);
       return false;
     }
-    if (!(await Server.hasPermission(settings.uploadUrl))) {
-      status('Not uploaded: BlackBox has no access to ' + new URL(settings.uploadUrl).origin + '. Click Send to allow it.');
+    if (!(await Server.hasPermission(target))) {
+      status('Not uploaded: BlackBox has no access to ' + new URL(target).origin + '. Click Send to allow it.');
       return false;
     }
-    return upload(settings.uploadUrl, settings, row);
+    return upload(target, row);
   }
 
+  // The access request runs straight from the click (it needs the user gesture), so the target is known beforehand
   function send() {
     const row = form.row;
+    const base = form.target;
     if (!row) return;
-    if (!settings.uploadUrl) {
-      status('Set the Upload URL first: ', 'Settings', () => chrome.runtime.openOptionsPage());
+    if (!base) {
+      status(base === null ? NO_SERVER : 'Finding this recording\'s server… try again in a moment.');
       return;
     }
-    const base = settings.uploadUrl;
-    const used = settings;
     Server.requestPermission(base).then((granted) => {
       if (!granted) {
         status('BlackBox needs access to ' + new URL(base).origin + ' to upload.');
         return;
       }
-      return upload(base, used, row);
+      return upload(base, row);
     }).catch((e) => status(e.message));
   }
 
-  function uploadMany(rows) {
-    if (!rows.length) return Promise.resolve();
-    if (!settings.uploadUrl) {
+  async function uploadMany(rows) {
+    if (!rows.length) return;
+    const targets = await Promise.all(rows.map((r) => targetFor(r).catch(() => null)));
+    const origins = [...new Set(targets.filter(Boolean).map((t) => new URL(t).origin + '/*'))];
+    if (origins.length && !(await chrome.permissions.request({ origins }).catch(() => false))) {
       showUpload(rows[0]);
-      status('Set the Upload URL first: ', 'Settings', () => chrome.runtime.openOptionsPage());
-      return Promise.resolve();
+      status('BlackBox needs access to ' + origins.map((o) => o.replace(/\/\*$/, '')).join(', ') + ' to upload.');
+      return;
     }
-    const base = settings.uploadUrl;
-    const used = settings;
-    return Server.requestPermission(base).then(async (granted) => {
-      if (!granted) {
-        showUpload(rows[0]);
-        status('BlackBox needs access to ' + new URL(base).origin + ' to upload.');
-        return;
-      }
-      for (let i = 0; i < rows.length; i++) {
-        showUpload(rows[i]);
-        if (rows.length > 1) $('upHeading').textContent = `Upload ${i + 1} of ${rows.length}: ` + ($('upTitle').value || 'recording');
-        if (!(await upload(base, used, rows[i]))) return;
-      }
-    });
+    const todo = rows.map((r, i) => [r, targets[i]]).filter(([, t]) => t);
+    for (let i = 0; i < todo.length; i++) {
+      const [row, target] = todo[i];
+      showUpload(row);
+      if (todo.length > 1) $('upHeading').textContent = `Upload ${i + 1} of ${todo.length} to ${Server.host(target)}: ` + ($('upTitle').value || 'recording');
+      if (!(await upload(target, row))) return;
+    }
+    const skipped = rows.length - todo.length;
+    if (skipped) {
+      showUpload(rows.find((r, i) => !targets[i]));
+      status(`${skipped} of the selected ${skipped > 1 ? 'have' : 'has'} no server: ${skipped > 1 ? 'they stay' : 'it stays'} on this computer.`);
+    }
   }
 
-  async function upload(base, used, row) {
+  async function upload(base, row) {
     const key = row.kind + ':' + row.id;
     $('upSend').disabled = true;
     $('upProgress').hidden = false;
@@ -157,7 +167,8 @@ const Actions = (() => {
         status('Uploading session…');
         const meta = await Server.request(base, 'POST', { action: 'create', title: $('upTitle').value, notes: $('upNotes').value, ...sampleChoice() },
           JSON.stringify(rec.report), 'application/json', (d, t) => { $('upProgress').value = (hasVideo ? 0.05 : 1) * d / t; });
-        created[key] = { id: meta.id, url: Server.viewLink(used, meta.id, Server.resolve(base, meta.url)) };
+        const { pageUrl } = await Server.site(new URL(base).origin);
+        created[key] = { id: meta.id, url: Server.viewLink(pageUrl, meta.id, Server.resolve(base, meta.url)) };
       }
       const { id, url } = created[key];
       if (hasVideo) {
@@ -225,6 +236,7 @@ const Actions = (() => {
     if (failed) throw new Error('Move failed' + (failed.error ? ' (' + failed.error + ')' : '') + '. The recording is still in browser storage.');
 
     if (rec.uploaded) await idbMetaPut('uploaded:' + row.id, rec.uploaded);
+    await idbMetaPut('server:' + row.id, { endpoint: rec.imported ? null : Server.recordingEndpoint(rec.report) });
     await idbDelete(row.id);
     if (Store.state.folderReady) await Store.scanFolder();
     const onDisk = Store.state.diskItems.some((d) => d.id === row.id);
@@ -298,9 +310,10 @@ const Actions = (() => {
     }
     await idbAddHistory(row.id, row, row.uploaded);
     await idbMetaDelete('uploaded:' + row.id);
+    await idbMetaDelete('server:' + row.id);
     await Store.scanFolder();
     return `Deleted the files of ${row.id} from "${folder.name}".`;
   }
 
-  return { linkify, initUploadForm, showUpload, closeUpload, uploadRow, uploadNow, uploadMany, moveToFolder, downloadZip, canDelete, deleteRow };
+  return { NO_SERVER, targetFor, linkify, initUploadForm, showUpload, closeUpload, uploadRow, uploadNow, uploadMany, moveToFolder, downloadZip, canDelete, deleteRow };
 })();

@@ -48,9 +48,9 @@ window.blackboxPage = 'extension';
   }
 
   async function openOnServer(row) {
-    const { uploadUrl } = await Server.getSettings();
-    if (!uploadUrl) return;
-    const problem = await serverProblem(uploadUrl);
+    const target = await Actions.targetFor(row).catch(() => null);
+    if (!target) return;
+    const problem = await serverProblem(target);
     if (problem) return setProblem(row, problem);
     if (!(await Actions.uploadNow(row))) {
       return setProblem(row, { kind: 'other', text: $('upStatus').textContent });
@@ -60,7 +60,7 @@ window.blackboxPage = 'extension';
   }
 
   async function serverProblem(uploadUrl) {
-    if (!uploadUrl) return { kind: 'url', text: 'There is no Upload URL in Settings.' };
+    if (!uploadUrl) return { kind: 'none', text: Actions.NO_SERVER };
     const origin = new URL(uploadUrl).origin;
     if (!(await Server.hasPermission(uploadUrl))) return { kind: 'access', text: `BlackBox has no access to ${origin}.`, origin };
     let me;
@@ -68,7 +68,7 @@ window.blackboxPage = 'extension';
       me = await Server.me(uploadUrl);
     } catch (e) {
       if (e.status === 401) return { kind: 'login', text: `Not logged in to ${origin}.`, origin };
-      const urlProblem = e.status === 0 || e.status === 404 || e.message.startsWith('No BlackBox upload endpoint');
+      const urlProblem = e.status === 0 || e.status === 404 || e.message.startsWith('No BlackBox endpoint');
       return { kind: urlProblem ? 'url' : 'other', text: e.message, origin };
     }
     if (me.canUpload) return null;
@@ -85,17 +85,21 @@ window.blackboxPage = 'extension';
   }
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== 'local' || !changes.uploadUrl || !$('fixBox').hidden) return;
+    if (area !== 'local' || !changes.sites || !$('fixBox').hidden) return;
     run(async () => {
       const row = (await Store.allRows()).find((r) => r.kind === kind && r.id === id);
       if (!row?.uploadProblem || row.uploaded) return;
-      await setProblem(row, await serverProblem(changes.uploadUrl.newValue || ''));
+      await setProblem(row, await serverProblem(await Actions.targetFor(row).catch(() => null)));
     });
   });
 
+  function siteSettings(origin) {
+    chrome.tabs.create({ url: chrome.runtime.getURL('options.html?' + new URLSearchParams({ site: origin })) });
+  }
+
   async function openFix(row) {
     showFix('Checking the server…', []);
-    const { uploadUrl } = await Server.getSettings();
+    const uploadUrl = await Actions.targetFor(row).catch(() => null);
     const problem = await serverProblem(uploadUrl);
     await setProblem(row, problem);
     if (!problem) {
@@ -106,26 +110,8 @@ window.blackboxPage = 'extension';
     const again = button('Try again', () => run(() => openFix(row)));
     const close = button('Close', () => closeFix());
     const actions = {
-      url: () => {
-        const save = button('Save and check', () => run(async () => {
-          let next;
-          try {
-            next = Server.normalize($('fixUrlInput').value);
-          } catch (e) {
-            $('fixText').replaceChildren(...Actions.linkify(e.message));
-            return;
-          }
-          if (!(await Server.requestPermission(next))) {
-            $('fixText').replaceChildren(...Actions.linkify(`BlackBox needs access to ${new URL(next).origin} to upload there.`));
-            return;
-          }
-          await chrome.storage.local.set({ uploadUrl: next });
-          await openFix(row);
-        }));
-        save.className = 'primary';
-        const settings = problem.text.includes('Settings') ? [] : [link('Settings', () => chrome.runtime.openOptionsPage())];
-        return [save, ...settings, close];
-      },
+      url: () => [again, link('Site settings', () => siteSettings(problem.origin)), close],
+      none: () => [close],
       login: () => [again, close],
       access: () => {
         const allow = button('Allow access', () => run(async () => {
@@ -138,17 +124,11 @@ window.blackboxPage = 'extension';
       other: () => [again, close],
     };
     showFix(problem.text, (actions[problem.kind] || actions.other)());
-    $('fixUrl').hidden = problem.kind !== 'url';
-    if (problem.kind === 'url') {
-      $('fixUrlInput').value = uploadUrl || '';
-      $('fixUrlInput').focus();
-    }
   }
 
   function showFix(text, actions) {
     Actions.closeUpload();
     $('fixText').replaceChildren(...Actions.linkify(text));
-    $('fixUrl').hidden = true;
     $('fixActions').replaceChildren(...actions);
     $('fixBox').hidden = false;
     renderStatus().catch(window.blackboxShowError);
@@ -186,6 +166,8 @@ window.blackboxPage = 'extension';
     const [uploadBadge, ...others] = Store.badges(row).filter((b) => b.textContent !== 'On disk');
     if (row.uploaded) {
       if (row.uploaded.url) uploadBadge.title = 'Open the uploaded recording on the server';
+      box.append(uploadBadge);
+    } else if (row.server === null) {
       box.append(uploadBadge);
     } else {
       const problem = asProblem(row.uploadProblem);

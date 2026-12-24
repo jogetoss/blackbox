@@ -7,15 +7,102 @@ async function bg(msg) {
   return res;
 }
 
+let activeTab = null;
+let here = null;
+
+function currentServer(fresh) {
+  if (!here || fresh) {
+    here = chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+      activeTab = tab || null;
+      return tab?.url ? Server.discover(tab.url, { fresh }) : { status: 'not-web' };
+    });
+  }
+  return here;
+}
+
 async function serverDataNote(rec) {
+  $('serverInfo').hidden = true;
+  $('addSite').hidden = true;
   if (rec) return rec.serverCapture?.status === 'off' ? `Server data off: ${rec.serverCapture.message}` : '';
-  const { uploadUrl } = await chrome.storage.local.get('uploadUrl');
-  if (!uploadUrl) return 'No Upload URL in Settings: no server data.';
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!/^https?:/.test(tab?.url || '')) return '';
-  const server = new URL(uploadUrl).origin;
-  const here = new URL(tab.url).origin;
-  return server === here ? '' : `Server data comes only from ${server}, but this tab is on ${here}. Change the Upload URL in Settings if needed.`;
+  const found = await currentServer();
+  if (found.status === 'found') {
+    $('serverInfo').textContent = 'Server: ' + Server.host(found.endpoint);
+    $('serverInfo').title = found.endpoint;
+    $('serverInfo').hidden = false;
+    if (!found.extensionAllowed) return 'This server runs BlackBox but does not accept this extension. Ask its admin.';
+    return Server.plainHttpNote(found.origin);
+  }
+  if (found.status === 'no-access') {
+    // After a click on the toolbar icon (activeTab) the site can be checked from inside the tab, without access
+    $('addSite').classList.remove('found');
+    $('addSite').replaceChildren(`Checking ${found.origin} for BlackBox…`);
+    $('addSite').hidden = false;
+    const peek = await Server.peek(activeTab.id, activeTab.url);
+    if (peek.status === 'absent') {
+      $('addSite').hidden = true;
+      return `No BlackBox server found on ${found.origin}: no server data. Set its path in Settings if it has one.`;
+    }
+    showAddSite(found.origin, peek.status === 'present' ? peek.endpoint : null);
+    return '';
+  }
+  if (found.status === 'none') return `No BlackBox server found on ${found.origin}: no server data. Set its path in Settings if it has one.`;
+  return '';
+}
+
+// endpoint: the server the in-tab check found; null when the tab could not be checked
+function showAddSite(origin, endpoint) {
+  const joget = Server.looksLikeJoget(activeTab.url);
+  const ctx = Server.contextFromUrl(activeTab.url);
+  $('addSite').classList.toggle('found', !!endpoint);
+  if (endpoint) {
+    const allow = document.createElement('button');
+    allow.id = 'addSiteLink';
+    allow.textContent = 'Allow';
+    allow.onclick = () => addSite(origin);
+    const head = document.createElement('b');
+    head.textContent = `${Server.host(endpoint)} runs BlackBox`;
+    $('addSite').replaceChildren(head, 'Allow access once to capture its server data and upload recordings there.', allow);
+    $('addSite').hidden = false;
+    return;
+  }
+  const go = document.createElement('a');
+  go.href = '#';
+  go.id = 'addSiteLink';
+  go.onclick = (e) => { e.preventDefault(); addSite(origin); };
+  {
+    go.textContent = joget ? 'Check and add' : 'Use this site\'s BlackBox server…';
+    go.title = `Allows BlackBox to reach ${origin} and looks for a BlackBox server there. Nothing is sent before you click.`;
+    $('addSite').replaceChildren(...(joget ? [`${origin}${ctx} may run BlackBox. `, go] : [go]));
+  }
+  $('addSite').hidden = false;
+}
+
+// The click is the user gesture chrome.permissions.request needs; a failed check takes the access back
+// Chrome's permission dialog usually closes the popup, so the background finishes the job (siteAdded in
+// background.js) from addingSite: it looks for the server and takes the access back when none answers
+async function addSite(origin) {
+  $('error').textContent = '';
+  const asked = chrome.permissions.request({ origins: [origin + '/*'] });
+  chrome.storage.session.set({ addingSite: { origin, tabUrl: activeTab?.url || '', at: Date.now() } }).catch(() => {});
+  let granted;
+  try {
+    granted = await asked;
+  } catch (e) {
+    return showError(e);
+  }
+  if (!granted) return showError(new Error(`BlackBox needs access to ${origin} to look for its server.`));
+  $('addSite').replaceChildren(`Looking for a BlackBox server on ${origin}…`);
+  const found = await currentServer(true);
+  if (found.status !== 'found') {
+    await chrome.permissions.remove({ origins: [origin + '/*'] }).catch(() => {});
+    here = null;
+    $('addSite').hidden = true;
+    $('serverNote').replaceChildren(...linkify(`No BlackBox server found on ${origin}. Set its path in Settings if it has one.`));
+    $('serverNote').hidden = false;
+    return;
+  }
+  render(null);
+  initQuick().catch(showError);
 }
 
 function linkify(text) {
@@ -44,7 +131,7 @@ const QUICK_BOXES = [['qApps', 'apps'], ['qSample', 'sample'], ['qMask', 'mask']
 let offer = null;
 
 async function initQuick() {
-  const s = await chrome.storage.local.get(['recordPageAudio', 'recordMic', 'quickOffer']);
+  const s = await chrome.storage.local.get(['recordPageAudio', 'recordMic']);
   $('qPage').checked = s.recordPageAudio === true;
   $('qMic').checked = !!s.recordMic;
   $('qPage').onchange = () => chrome.storage.local.set({ recordPageAudio: $('qPage').checked });
@@ -54,22 +141,24 @@ async function initQuick() {
     $(box).checked = !!q[key];
     $(box).onchange = () => { Quick.set({ [key]: $(box).checked }); showQuick(offer); };
   }
-  showQuick(s.quickOffer || null);
-  const fresh = await serverOffer().catch(() => undefined);
+  const found = await currentServer();
+  const endpoint = found.status === 'found' && found.extensionAllowed ? found.endpoint : null;
+  showQuick(await Server.offer(endpoint));
+  if (!endpoint) return;
+  const fresh = await serverOffer(endpoint).catch(() => undefined);
   if (fresh !== undefined) {
     showQuick(fresh);
-    await chrome.storage.local.set({ quickOffer: fresh });
+    await Server.setOffer(endpoint, fresh);
   }
 }
 
-async function serverOffer() {
-  const { uploadUrl } = await Server.getSettings();
-  if (!uploadUrl || !(await Server.hasPermission(uploadUrl))) return null;
+async function serverOffer(endpoint) {
   try {
-    return (await Server.me(uploadUrl)).options || null;
+    $('qNote').hidden = true;
+    return (await Server.me(endpoint)).options || null;
   } catch (e) {
     if (e.status === 401) {
-      $('qNote').textContent = `Log in to ${new URL(uploadUrl).origin} for the server's options.`;
+      $('qNote').textContent = `Log in to ${new URL(endpoint).origin} for the server's options.`;
       $('qNote').hidden = false;
       return null;
     }
@@ -124,7 +213,8 @@ $('armLink').onclick = async (e) => {
   e.preventDefault();
   $('error').textContent = '';
   try {
-    await bg({ type: 'arm' });
+    await currentServer();
+    await bg({ type: 'arm', tabId: activeTab?.id });
   } catch (err) {
     showError(err);
   }
@@ -137,10 +227,16 @@ function render(rec) {
   $('quick').hidden = !!rec;
   $('start').hidden = !!rec;
   $('stop').hidden = !rec;
+  $('stop').textContent = rec && !rec.startedAt ? 'Cancel' : 'Stop & save';
+  $('discard').hidden = !rec?.startedAt;
   serverDataNote(rec).then((note) => { $('serverNote').replaceChildren(...linkify(note)); $('serverNote').hidden = !note; }, () => {});
   clearInterval(timer);
   if (!rec) { $('status').textContent = ''; return; }
-  if (!rec.startedAt) { $('status').textContent = rec.mode === 'tab' ? 'Starting…' : 'Pick what to record in the recorder window.'; return; }
+  if (!rec.startedAt) {
+    $('status').textContent = rec.attached ? 'Starting: waiting for the server…'
+      : rec.mode === 'tab' ? 'Starting…' : 'Pick what to record in the recorder window.';
+    return;
+  }
   const tick = () => {
     const s = Math.floor((Date.now() - rec.startedAt) / 1000);
     $('status').textContent = `Recording… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -174,17 +270,33 @@ for (const btn of document.querySelectorAll('#start button')) {
 
 $('stop').onclick = async () => {
   $('stop').disabled = true;
-  $('status').textContent = 'Saving…';
+  const starting = $('stop').textContent === 'Cancel';
+  $('status').textContent = starting ? 'Cancelling…' : 'Saving…';
   try {
     const res = await bg({ type: 'stop' });
     render(null);
-    $('status').textContent = res ? 'Saved. Upload or download it in the viewer.' : 'Nothing was recording.';
+    $('status').textContent = res ? 'Saved. Upload or download it in the viewer.' : starting ? 'Cancelled: nothing was recorded.' : 'Nothing was recording.';
   } catch (e) {
     showError(e);
   } finally {
     $('stop').disabled = false;
   }
 };
+
+confirmClick($('discard'), async () => {
+  $('discard').disabled = true;
+  $('stop').disabled = true;
+  try {
+    await bg({ type: 'discard' });
+    render(null);
+    $('status').textContent = 'Discarded: nothing was kept.';
+  } catch (e) {
+    showError(e);
+  } finally {
+    $('discard').disabled = false;
+    $('stop').disabled = false;
+  }
+});
 
 $('viewer').onclick = (e) => {
   e.preventDefault();

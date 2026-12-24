@@ -238,6 +238,19 @@ final class ServerCapture {
         MISSES.entrySet().removeIf(e -> now - e.getValue() > MISS_MS);
     }
 
+    /** Runs a one-off task on the server capture timer; null when the timer is not running. */
+    static java.util.concurrent.ScheduledFuture<?> schedule(Runnable task, long delayMs) {
+        ScheduledExecutorService t = timer;
+        if (t == null) {
+            return null;
+        }
+        try {
+            return t.schedule(task, delayMs, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException e) {
+            return null;
+        }
+    }
+
     private static void scheduleCheck(ScheduledExecutorService t) {
         long delay;
         try {

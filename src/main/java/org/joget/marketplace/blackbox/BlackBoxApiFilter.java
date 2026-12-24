@@ -62,6 +62,13 @@ public class BlackBoxApiFilter extends PluginWebFilterAbstract {
             chain.doFilter(req, res);
             return;
         }
+        if (!allowedMethod(request.getMethod())) {
+            response.setHeader("Allow", "GET, POST");
+            response.setHeader("Cache-Control", "no-store");
+            response.setHeader("X-Content-Type-Options", "nosniff");
+            BlackBoxPlugin.error(response, HttpServletResponse.SC_METHOD_NOT_ALLOWED, "Use GET or POST.");
+            return;
+        }
         PluginManager pm = (PluginManager) AppUtil.getApplicationContext().getBean("pluginManager");
         BlackBoxPlugin plugin = (BlackBoxPlugin) pm.getPlugin(BlackBoxPlugin.class.getName());
         if (plugin == null) {
@@ -69,5 +76,9 @@ public class BlackBoxApiFilter extends PluginWebFilterAbstract {
             return;
         }
         plugin.handle(request, response);
+    }
+
+    static boolean allowedMethod(String method) {
+        return "GET".equals(method) || "POST".equals(method);
     }
 }

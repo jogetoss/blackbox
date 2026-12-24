@@ -25,7 +25,8 @@ requests, setup, safe to share, other users' traces): [demo/README.md](demo/READ
    copy it to `<wflow>/app_plugins/`.
 2. Load the extension: `chrome://extensions` → **Developer mode** → **Load unpacked** → `chrome-extension/`
    ([details](chrome-extension/README.md#install)).
-3. In the extension's **Settings**, set **Upload URL** to `<context>/api/blackbox` and log in to Joget in that browser.
+3. Log in to Joget in that browser, open the extension's popup on a Joget page and click **Allow** (once per server).
+   The extension finds `<context>/api/blackbox` by itself.
 4. Record. When you stop, the recording uploads and opens at `<context>/blackbox/view?id=<id>`.
 
 Who may upload, capture server data or export apps: [Settings](guide/settings.md).
@@ -67,7 +68,6 @@ Upgrading from an earlier release: [UPGRADE.md](UPGRADE.md).
 | [UPGRADE.md](UPGRADE.md) | Breaking changes between releases |
 | [chrome-extension/README.md](chrome-extension/README.md) | The extension: install, record, recordings, replay |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Internals and the API |
-| [e2e/README.md](e2e/README.md) | Browser tests |
 
 ## Build
 
@@ -78,8 +78,5 @@ mvn -o package    # runs the unit tests too; the jar is target/blackbox-8.2-SNAP
 Built against `wflow-core` 8.2-SNAPSHOT (javax.servlet) for Java 11 (Joget 8.2 requires Java 11 or later). The jar includes the extension's replay viewer: rebuild it
 after changing `chrome-extension/viewer.js` or `viewer.css`.
 
-```bash
-./check-joget9.sh   # builds and tests a jakarta copy against wflow-core 9.0-SNAPSHOT and 9.1-SNAPSHOT (from ~/.m2)
-```
-
-It catches Joget 9 API changes; the shipped jar stays the 8.2 build.
+The shipped jar stays the 8.2 build; Joget 9 converts it to jakarta when it installs it. To test on Joget 9, run the
+e2e specs against j912 (`e2e/README.md`, "Against Joget 9 (j912)").

@@ -15,7 +15,8 @@
     "unlimitedStorage",
     "activeTab",
     "scripting",
-    "declarativeNetRequestWithHostAccess"
+    "declarativeNetRequestWithHostAccess",
+    "declarativeContent"
   ],
   "action": {
     "default_popup": "popup.html",
