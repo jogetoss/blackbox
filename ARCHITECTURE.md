@@ -76,8 +76,9 @@ Each recording keeps the endpoint it was made with (`recording.serverCapture.end
 uploaded only there (`Server.uploadTarget`). A recording with none (no server found, or an older recording without
 `legacyUploadUrl`) shows **No server** and stays on this computer: Download ZIP or HTML. Imported recordings stay
 local too, and import drops `endpoint` from the file. A recording in the linked folder can come from anywhere: its server
-is the one the extension noted when it moved it there (its upload target then, meta `server:<id>`), never one named in its file. Every
-credentialed call refuses a redirect. A recording from before detection, which names only its server's origin, uploads to `legacyUploadUrl`
+is the one the extension noted when it moved it there (its upload target then, meta `server:<id>`), never one named in its file. Credentialed
+`fetch` calls refuse a redirect; `Server.request` (`me`, `list`, `create`, `video`: XHR, for the upload progress) follows one and
+rejects an answer from another address. A recording from before detection, which names only its server's origin, uploads to `legacyUploadUrl`
 when it started before `migratedAt` (see "Extension storage").
 
 | Action | Method | Who | Notes |

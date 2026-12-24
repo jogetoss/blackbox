@@ -363,7 +363,7 @@ const Server = {
       xhr.onload = () => {
         // XHR follows redirects: a reply from another address is not the server's answer
         if (xhr.responseURL && new URL(xhr.responseURL).origin + new URL(xhr.responseURL).pathname !== endpoint) {
-          const err = new Error(`${new URL(endpoint).origin} redirected the request elsewhere: not uploaded there. Check the site in Settings.`);
+          const err = new Error(`${new URL(endpoint).origin} redirected the request elsewhere, so its answer was not used. Check the site in Settings.`);
           err.status = 0;
           return reject(err);
         }
