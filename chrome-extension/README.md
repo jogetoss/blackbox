@@ -19,6 +19,9 @@ Internals and the upload API: [ARCHITECTURE.md](../ARCHITECTURE.md). Server side
    again to get this ID: reloading it over the new files turns it off for good, and removing it deletes the
    recordings it keeps. Upload or download them **before** updating its folder.
 3. Pin the extension.
+4. Update the plugin on the server before, or together with, the extension. The extension finds the server through the
+   plugin's `hello` action, which plugin 8.2.3 and earlier do not have. See
+   [Compatibility](../README.md#compatibility).
 
 ## Extension settings
 
@@ -36,6 +39,12 @@ Popup → **Settings** (this browser only; server options are in the plugin's [S
 
   An Upload URL from an older version becomes that site's entry on update (a path override only when it was not at
   `/api/blackbox`).
+
+  When the popup shows a problem:
+  - **No BlackBox server found on `<origin>`**: check that the plugin is installed and new enough (see
+    [Install](#install)). If its endpoint is at another path, set **Path override**.
+  - **This server runs BlackBox but does not accept this extension**: ask the server's admin to add this extension's ID
+    to **Allowed Chrome extension IDs** in the plugin's [Settings](../guide/settings.md).
 - **Open recordings on the server when you are logged in** (on): a stopped recording uploads and opens on the server.
   Otherwise it replays here and shows **⚠ Upload** (hover for why).
 - **Text size** and **Theme**: for the extension's pages and the server's BlackBox pages. Downloaded HTML and the
